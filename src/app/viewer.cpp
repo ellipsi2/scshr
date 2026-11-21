@@ -58,12 +58,17 @@ std::string read_password(const ViewerOptions& o) {
 int even(int n) { return n - (n & 1); }
 constexpr int MIN_ADV_W = 640, MIN_ADV_H = 480, HOST_MAX_BACKING_W = 3840, HOST_MAX_BACKING_H = 2160;
 
-// (hidpi mode, window logical size, client display scale) → request (w, h, scale); mirrors app.py _resolve_hidpi_request.
+// (hidpi mode, window client size in physical pixels, client display scale) → request (w, h, scale); mirrors
+// app.py _resolve_hidpi_request, which takes the window size in logical points. The window is per-monitor DPI aware,
+// so its client size is physical pixels: dividing by the display scale gives the points the Mac should lay out, so
+// its UI comes out the size Windows draws its own (150 % → 1.5 physical pixels per Mac point). Any scale above 100 %
+// renders at 2× and the renderer downsamples, the way a Retina Mac draws its own "scaled" resolutions.
 void resolve_hidpi(const std::string& mode, int win_w, int win_h, float client_scale, int& rw, int& rh, double& scale) {
-    win_w = std::max(1, win_w); win_h = std::max(1, win_h);
+    client_scale = std::max(1.0f, client_scale);
+    win_w = std::max(1, int(win_w / client_scale + 0.5)); win_h = std::max(1, int(win_h / client_scale + 0.5));
     if (mode == "off") scale = 1.0; else if (mode == "on") scale = 2.0;
-    else if (mode != "auto" && !mode.empty()) { scale = std::clamp(atof(mode.c_str()), 1.0, 4.0); if (scale == 0) scale = client_scale >= 2 ? 2.0 : 1.0; }
-    else scale = client_scale >= 2.0f ? 2.0 : 1.0;
+    else if (mode != "auto" && !mode.empty()) { scale = std::clamp(atof(mode.c_str()), 1.0, 4.0); if (scale == 0) scale = client_scale > 1.0f ? 2.0 : 1.0; }
+    else scale = client_scale > 1.0f ? 2.0 : 1.0;
     const double max_w = HOST_MAX_BACKING_W / scale, max_h = HOST_MAX_BACKING_H / scale;
     const double fit = std::min({max_w / win_w, max_h / win_h, 1.0});
     rw = std::max(MIN_ADV_W, even(int(win_w * fit))); rh = std::max(MIN_ADV_H, even(int(win_h * fit)));
