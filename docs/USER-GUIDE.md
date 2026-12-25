@@ -30,16 +30,21 @@ needed. On the same network (same house or office Wi-Fi) nothing else is require
 
 1. Double-click **scshr.exe**. Windows asks for permission to make changes (scshr installs a small
    network service for the private link). Click **Yes**.
-2. Fill in:
-   * **Mac address** — the name or IP you use to reach the Mac (for example `my-mac.local`,
-     `192.168.1.20`, or `home.example.net`).
-   * **Mac user name** and **password** of an administrator account on the Mac.
-   * If Remote Login on the Mac uses a port other than 22, tick **Advanced** and enter it in
+2. Choose your Mac in the list. Macs on the same network with Remote Login turned on appear there
+   by themselves. If yours is not listed (for example it is somewhere else), click
+   **Not listed? Enter an address** and type the name or IP you use to reach it (for example
+   `my-mac.local`, `192.168.1.20`, or `home.example.net`).
+3. Type the user name and password of an administrator account on the Mac.
+   * **Also use this account to connect** (on by default) keeps the password in Windows Credential
+     Manager, so connecting later needs no typing. Untick it to have the password used for setup only.
+   * If Remote Login on the Mac uses a port other than 22, click **Advanced** and enter it in
      **SSH port**. (Writing `my-mac.local:2222` in the address box works too.)
-3. Click **Set up** and wait. scshr connects to the Mac, installs its helper there, creates the
-   private link on both sides, turns on Screen Sharing on the Mac, and tests everything.
-   The password is used once and is not saved.
-4. When you see **Your Mac is ready to use**, click **Open**.
+4. Click **Set up and connect** and wait. scshr connects to the Mac, installs its helper there,
+   creates the private link on both sides, turns on Screen Sharing on the Mac, and tests everything.
+   **Show details** shows each step as it happens.
+5. When you see **… is set up**, choose what happens next time: **Put a shortcut to this Mac on the desktop**
+   (on by default) and **Connect as soon as scshr opens**. With the account kept, the Mac's screen
+   then opens by itself after a few seconds; click **Don't connect now** to stay in scshr instead.
 
 If setup reports a problem, the message tells you what to do. The most common ones:
 
@@ -47,18 +52,24 @@ If setup reports a problem, the message tells you what to do. The most common on
 |---|---|
 | Could not reach the Mac | Check the address, that the Mac is on, and that Remote Login is on. |
 | The Mac rejected the user name or password | Re-type them. The account must be an administrator. |
-| This PC cannot reach the Mac's tunnel port | Forward UDP port 51820 on the Mac's router to the Mac, then **Set up again**. |
+| This PC cannot reach the Mac's tunnel port | Forward UDP port 51820 on the Mac's router to the Mac, then choose **⋯ › Set up again**. |
 | Screen Sharing is off | Turn it on: *System Settings › General › Sharing › Screen Sharing*. |
-| The Mac's identity has changed | The Mac was reinstalled or something is impersonating it. If you reinstalled the Mac, choose **Remove** and set up again. |
-| Setup finished with a warning | The connection is set up; open the main window and click **Check connection** to see what is still missing. |
+| The Mac's identity has changed | The Mac was reinstalled or something is impersonating it. If you reinstalled the Mac, choose **⋯ › Remove this Mac** and set up again. |
+| Setup finished with a warning | The connection is set up; in the main window choose **⋯ › Check the connection** to see what is still missing. |
 
 ## Every day: connect
 
-1. Open **scshr.exe**, click **Yes** on the permission prompt.
-2. The window shows the Mac's name and whether it is reachable (**Ready**).
-3. Type the Mac account's user name and password (this is the account you log in with on the Mac;
-   tick **Remember password** if you like) and click **Connect**.
-4. The Mac's screen appears in a window. Resize the window and the Mac's screen follows.
+1. Double-click the Mac's shortcut on the desktop, or open **scshr.exe**, and click **Yes** on the
+   permission prompt. The shortcut (and **Connect as soon as scshr opens**) goes straight to the
+   Mac's screen; closing that window then closes scshr.
+2. Otherwise the window shows the Mac's name and whether it is reachable (**Ready**). Click
+   **Connect**. It signs in with the kept account (shown as **as *name***); to sign in as someone
+   else, click **Use another account** and type that account's user name and password (tick
+   **Remember password** to keep it).
+3. The Mac's screen appears in a window. Resize the window and the Mac's screen follows.
+
+The **⋯** button holds the rest: **Check the connection**, **Options…**, the desktop shortcut,
+**Set up again…** and **Remove this Mac…**.
 
 If somebody is sitting at the Mac, you normally get **your own separate session**: you sign in with your
 account, they keep their screen, and neither of you disturbs the other (the Mac needs macOS 14 or newer,
@@ -82,12 +93,14 @@ While connected:
 * Text you copy on one side can be pasted on the other.
 * The title bar shows the connection: the Mac's resolution, codec, frame rate, and the video and
   audio bitrates (audio appears once sound is arriving).
-* Close the window to disconnect. If the connection drops, scshr offers to reconnect.
+* Close the window to disconnect. If the connection drops, the window stays open and scshr
+  reconnects by itself (up to 5 tries, shown as **Try *n* of 5**). **Try now** skips the wait;
+  **Disconnect** gives up and returns to the scshr window.
 
 ## Removing scshr
 
-In the scshr window choose **Remove**. It removes the private link from this PC and, if you give the
-Mac's administrator password, from the Mac as well. Then delete the scshr folder. Nothing else on
+In the scshr window choose **⋯ › Remove this Mac…**. It removes the private link (and the desktop
+shortcut) from this PC and, if you give the Mac's administrator password, from the Mac as well. Then delete the scshr folder. Nothing else on
 either machine is changed.
 
 ## Questions
@@ -95,7 +108,7 @@ either machine is changed.
 **Is it safe?** The link between the PC and the Mac is encrypted end to end, only this PC can use it,
 and while it is installed the Mac's Screen Sharing is reachable only through that link — not from the
 rest of the network or the Internet. That also means other computers, iPads or phones that used to open
-the Mac's screen over the network cannot do so while scshr is set up; choose **Remove** to give that back.
+the Mac's screen over the network cannot do so while scshr is set up; choose **⋯ › Remove this Mac** to give that back.
 
 **Setup stopped half-way.** scshr puts the Mac back the way it was. If it reports that it could not,
 run this on the Mac (or over SSH) to undo everything scshr did there:
