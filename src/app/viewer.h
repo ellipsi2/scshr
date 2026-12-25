@@ -19,8 +19,10 @@ struct ViewerOptions {
     double drop_pct = 0;
     bool list_adapters = false, headless = false, direct = false;
     std::string replay_key;    // hex 46-byte video key: replay mode (media from scshr_sender, no TCP)
+    int reconnect_attempts = 0;   // > 0: a dropped connection is retried in the same window (launcher); 0: return at once (CLI)
 };
 
+// ConnectionLost: the connection dropped and (with reconnect_attempts) the user chose Disconnect.
 enum class ViewerExit { Closed, ConnectFailed, ConnectionLost, Error };
 
 struct ViewerResult {

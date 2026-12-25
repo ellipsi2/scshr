@@ -7,6 +7,7 @@
 #define IDD_CONNECT                 201
 #define IDD_OPTIONS                 202
 #define IDD_PASSWORD                203
+#define IDD_RECONNECT               204
 
 // ── setup wizard ──────────────────────────────────────────────────────────
 #define IDC_SETUP_INTRO            1000
@@ -26,6 +27,20 @@
 #define IDC_SETUP_LOG              1014
 #define IDC_SETUP_SSH_PORT_LBL     1015
 #define IDC_SETUP_SSH_PORT         1016
+#define IDC_SETUP_TITLE            1017
+#define IDC_SETUP_SUBTITLE         1018
+#define IDC_SETUP_LIST             1019
+#define IDC_SETUP_LIST_EMPTY       1020
+#define IDC_SETUP_ADDR_LINK        1021
+#define IDC_SETUP_REUSE            1022
+#define IDC_SETUP_FOOT             1023
+#define IDC_SETUP_DETAILS_LINK     1024
+#define IDC_SETUP_NEXT_GROUP       1025
+#define IDC_SETUP_SHORTCUT         1026
+#define IDC_SETUP_AUTOCONNECT      1027
+#define IDC_SETUP_OPENING          1028
+#define IDC_SETUP_WARN             1029
+#define IDC_SETUP_RULE             1030
 
 // ── connect page ──────────────────────────────────────────────────────────
 #define IDC_CONN_MAC               1100
@@ -39,6 +54,12 @@
 #define IDC_CONN_SETUP_AGAIN       1108
 #define IDC_CONN_OPTIONS           1109
 #define IDC_CONN_REMOVE            1110
+#define IDC_CONN_MENU              1111
+#define IDC_CONN_AS                1112
+#define IDC_CONN_AUTO              1113
+#define IDC_CONN_ICON              1114
+#define IDC_CONN_PROBLEM           1115
+#define IDC_CONN_SHORTCUT          1116   // menu command: add / remove the desktop shortcut
 
 // ── options ───────────────────────────────────────────────────────────────
 #define IDC_OPT_AUDIO              1200
@@ -54,3 +75,9 @@
 // ── password prompt ───────────────────────────────────────────────────────
 #define IDC_PWD_TEXT               1300
 #define IDC_PWD_EDIT               1301
+
+// ── reconnect panel (over the session window) ─────────────────────────────
+#define IDC_RC_TITLE               1400
+#define IDC_RC_TEXT                1401
+#define IDC_RC_PROGRESS            1402
+#define IDC_RC_TRY                 1403

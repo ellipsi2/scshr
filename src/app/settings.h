@@ -22,6 +22,8 @@ struct Settings {
     std::string display = "all";      // "all" | "combined" | "<N>"
     bool separate_session = true;     // log in to an own virtual session; false = share the console user's screen
     bool paired = false;              // set once the wizard completed end to end
+    bool auto_connect = false;        // start the session as soon as the launcher opens (needs a saved password)
+    std::string desktop_shortcut;     // path of the "<Mac>" desktop shortcut scshr made ("" = none), removed on unpair
 };
 
 // Pure (unit-tested): text <-> struct. Serialisation is deterministic, one `key=value` per line.

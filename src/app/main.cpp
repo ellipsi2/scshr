@@ -4,7 +4,8 @@
 // double-click never flashes a console. Three entry paths:
 //
 //   scshr /wireguard-service <name>   the embedded WireGuard tunnel service (no console, no UI)
-//   scshr                             the launcher GUI (setup wizard / connect page) — app/gui.h
+//   scshr                             the launcher GUI (setup / home window) — app/gui.h
+//   scshr --connect                   the launcher, going straight to the session (desktop shortcut)
 //   scshr <arguments>                 the CLI: re-attach to the parent console, then tunnel commands + viewer
 #include "app/gui.h"
 #include "app/tunnel_cli.h"
@@ -64,7 +65,8 @@ int main(int argc, char** argv) {
         return rc;
     }
 
-    if (argc == 1) exit_now(app::run_gui(GetModuleHandleW(nullptr)));
+    if (argc == 1) exit_now(app::run_gui(GetModuleHandleW(nullptr), false));
+    if (argc == 2 && std::string(argv[1]) == "--connect") exit_now(app::run_gui(GetModuleHandleW(nullptr), true));
 
     attach_parent_console();
 

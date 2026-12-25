@@ -369,7 +369,8 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         s.ssh_port = port;
         s.ssh_user = t.user;
         if (s.screen_user.empty()) s.screen_user = t.user;
-        s.mac_label = host;   // follows the Mac actually paired, so a re-run cannot keep a stale label
+        // Follows the Mac actually paired, so a re-run cannot keep a stale label.
+        s.mac_label = trim(req.label).empty() ? host : trim(req.label);
         s.ssh_hostkey_sha256 = out.hostkey_sha256;
         save_settings(s);
 

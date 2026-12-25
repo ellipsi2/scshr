@@ -55,6 +55,8 @@ Settings parse_into(const std::string& text, int& recognised) {
         else if (k == "display") s.display = v;
         else if (k == "separate_session") hit = parse_bool(v, s.separate_session);
         else if (k == "paired") hit = parse_bool(v, s.paired);
+        else if (k == "auto_connect") hit = parse_bool(v, s.auto_connect);
+        else if (k == "desktop_shortcut") s.desktop_shortcut = v;
         else hit = false;   // unknown key: ignored so old builds tolerate new fields
         if (hit) ++recognised;
     }
@@ -76,6 +78,8 @@ std::string serialize_settings(const Settings& s) {
     t += "display=" + s.display + "\n";
     t += std::string("separate_session=") + (s.separate_session ? "1" : "0") + "\n";
     t += std::string("paired=") + (s.paired ? "1" : "0") + "\n";
+    t += std::string("auto_connect=") + (s.auto_connect ? "1" : "0") + "\n";
+    t += "desktop_shortcut=" + s.desktop_shortcut + "\n";
     return t;
 }
 

@@ -118,6 +118,7 @@ add_library(scshr_app STATIC
   src/app/settings.cpp
   src/app/ssh_client.cpp
   src/app/setup.cpp
+  src/app/discovery.cpp
   src/tunnel/win_tunnel.cpp
 )
 target_link_libraries(scshr_app PUBLIC scshr_core libssh2::libssh2 shell32 shcore iphlpapi crypt32 advapi32 ole32)

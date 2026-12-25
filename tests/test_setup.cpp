@@ -3,6 +3,7 @@
 // registry, so the suite stays runnable on a machine that has never seen a Mac.
 #include "tests/test.h"
 
+#include "app/discovery.h"
 #include "app/settings.h"
 #include "app/setup.h"
 #include "app/ssh_client.h"
@@ -34,6 +35,8 @@ TEST(setup_settings_roundtrip) {
     s.display = "combined";
     s.separate_session = false;
     s.paired = true;
+    s.auto_connect = true;
+    s.desktop_shortcut = "C:\\Users\\me\\Desktop\\Studio Mac.lnk";
 
     const std::string text = serialize_settings(s);
     CHECK_EQ(text, serialize_settings(parse_settings(text)));   // deterministic + stable
@@ -50,6 +53,8 @@ TEST(setup_settings_roundtrip) {
     CHECK_EQ(r.display, s.display);
     CHECK_EQ(r.separate_session, false);
     CHECK_EQ(r.paired, true);
+    CHECK_EQ(r.auto_connect, true);
+    CHECK_EQ(r.desktop_shortcut, s.desktop_shortcut);
 }
 
 TEST(setup_settings_tolerates_foreign_keys) {
@@ -180,4 +185,11 @@ TEST(setup_compose_ssh_host) {
         CHECK_EQ(h, std::string(host));
         CHECK_EQ(p, port);
     }
+}
+
+TEST(discovery_instance_label) {
+    CHECK_EQ(bonjour_instance_label("Studio Mac._ssh._tcp.local"), std::string("Studio Mac"));
+    CHECK_EQ(bonjour_instance_label("Studio\\032Mac._ssh._tcp.local."), std::string("Studio Mac"));
+    CHECK_EQ(bonjour_instance_label("Alex\\.s Mac mini._SSH._TCP.local"), std::string("Alex.s Mac mini"));
+    CHECK_EQ(bonjour_instance_label("plain"), std::string("plain"));
 }

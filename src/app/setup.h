@@ -29,6 +29,7 @@ struct SetupRequest {
     std::string endpoint_override;     // WireGuard endpoint if different from the SSH host ("" = same)
     uint16_t listen_port = 51820;      // Mac-side WireGuard UDP port
     std::string expected_hostkey;      // from previous settings ("" = trust on first use)
+    std::string label;                 // name to show for the Mac (e.g. its Bonjour name; "" = the address)
 };
 
 struct SetupProgress {

@@ -1,5 +1,5 @@
 // Launcher resources: application icon, manifest (elevation + comctl32 v6 + per-monitor DPI),
-// version stamp and the four launcher dialogs. Dialog text is deliberately plain ASCII; the
+// version stamp, the four launcher dialogs and the reconnect panel. Dialog text is deliberately plain ASCII; the
 // GUI fills in anything that needs typography at runtime.
 #include <windows.h>
 
@@ -42,53 +42,73 @@ BEGIN
 END
 
 // ── setup wizard ──────────────────────────────────────────────────────────
-IDD_SETUP DIALOGEX 0, 0, 300, 306
+// One window, four pages (choose the Mac / running / done / failed). The controls below sit where the
+// first page wants them; gui.cpp shows, hides and moves them for the other pages.
+IDD_SETUP DIALOGEX 0, 0, 320, 300
 STYLE DS_SHELLFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "Set up scshr"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT           "Connect this PC to your Mac. You need the Mac's address and an administrator account on it. Remote Login (SSH) must be turned on on the Mac.",
-                    IDC_SETUP_INTRO, 7, 7, 286, 26
-    LTEXT           "Mac address", IDC_SETUP_HOST_LBL, 7, 40, 286, 8
-    EDITTEXT        IDC_SETUP_HOST, 7, 50, 286, 14, ES_AUTOHSCROLL
-    LTEXT           "Mac user name", IDC_SETUP_USER_LBL, 7, 70, 286, 8
-    EDITTEXT        IDC_SETUP_USER, 7, 80, 286, 14, ES_AUTOHSCROLL
-    LTEXT           "Mac password", IDC_SETUP_PASS_LBL, 7, 100, 286, 8
-    EDITTEXT        IDC_SETUP_PASS, 7, 110, 286, 14, ES_PASSWORD | ES_AUTOHSCROLL
-    AUTOCHECKBOX    "&Advanced", IDC_SETUP_ADVANCED, 7, 131, 120, 10
-    LTEXT           "SSH port", IDC_SETUP_SSH_PORT_LBL, 7, 148, 40, 8
-    EDITTEXT        IDC_SETUP_SSH_PORT, 50, 146, 40, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "Tunnel port", IDC_SETUP_PORT_LBL, 105, 148, 45, 8
-    EDITTEXT        IDC_SETUP_PORT, 153, 146, 40, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "Public address (if different)", IDC_SETUP_ENDPOINT_LBL, 7, 168, 95, 8
-    EDITTEXT        IDC_SETUP_ENDPOINT, 105, 166, 188, 14, ES_AUTOHSCROLL
-    // "msctls_progress32" + PBS_SMOOTH (0x01); hidden until setup starts.
-    CONTROL         "", IDC_SETUP_PROGRESS, "msctls_progress32", WS_CHILD | 0x01, 7, 188, 286, 10
-    LTEXT           "", IDC_SETUP_STATUS, 7, 203, 286, 26
-    EDITTEXT        IDC_SETUP_LOG, 7, 232, 286, 52,
+    LTEXT           "Choose your Mac", IDC_SETUP_TITLE, 14, 10, 292, 16
+    LTEXT           "Macs on this network with Remote Login turned on.", IDC_SETUP_SUBTITLE, 14, 28, 292, 10
+    // LBS_OWNERDRAWFIXED | LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT: two-line rows drawn by gui.cpp.
+    LISTBOX         IDC_SETUP_LIST, 14, 42, 292, 74, LBS_OWNERDRAWFIXED | LBS_NOTIFY | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    CTEXT           "Looking for Macs...", IDC_SETUP_LIST_EMPTY, 14, 66, 292, 26
+    CONTROL         "<a>Not listed? Enter an address</a>", IDC_SETUP_ADDR_LINK, "SysLink", WS_TABSTOP, 14, 122, 200, 10
+    LTEXT           "Mac address", IDC_SETUP_HOST_LBL, 14, 136, 292, 8
+    EDITTEXT        IDC_SETUP_HOST, 14, 146, 292, 14, ES_AUTOHSCROLL
+    LTEXT           "Your account on the Mac", IDC_SETUP_USER_LBL, 14, 170, 142, 8
+    EDITTEXT        IDC_SETUP_USER, 14, 180, 142, 14, ES_AUTOHSCROLL
+    LTEXT           "Password", IDC_SETUP_PASS_LBL, 164, 170, 142, 8
+    EDITTEXT        IDC_SETUP_PASS, 164, 180, 142, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Also use this account to connect (the password is kept in Windows Credential Manager)", IDC_SETUP_REUSE, 14, 200, 292, 18, BS_MULTILINE | BS_TOP
+    LTEXT           "SSH port", IDC_SETUP_SSH_PORT_LBL, 14, 226, 36, 8
+    EDITTEXT        IDC_SETUP_SSH_PORT, 52, 224, 36, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "Tunnel port", IDC_SETUP_PORT_LBL, 100, 226, 42, 8
+    EDITTEXT        IDC_SETUP_PORT, 144, 224, 40, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "Public address (if different)", IDC_SETUP_ENDPOINT_LBL, 14, 246, 100, 8
+    EDITTEXT        IDC_SETUP_ENDPOINT, 118, 244, 188, 14, ES_AUTOHSCROLL
+    // Running / done / failed pages.
+    LTEXT           "", IDC_SETUP_STATUS, 14, 30, 292, 10
+    // "msctls_progress32" + PBS_SMOOTH (0x01).
+    CONTROL         "", IDC_SETUP_PROGRESS, "msctls_progress32", WS_CHILD | 0x01, 14, 46, 292, 8
+    CONTROL         "<a>Show details</a>", IDC_SETUP_DETAILS_LINK, "SysLink", WS_TABSTOP, 14, 62, 120, 10
+    LTEXT           "", IDC_SETUP_WARN, 14, 46, 292, 28
+    GROUPBOX        "Next time", IDC_SETUP_NEXT_GROUP, 14, 80, 292, 50
+    AUTOCHECKBOX    "Put a shortcut to this Mac on the desktop", IDC_SETUP_SHORTCUT, 24, 96, 276, 10
+    AUTOCHECKBOX    "Connect as soon as scshr opens", IDC_SETUP_AUTOCONNECT, 24, 112, 276, 10
+    LTEXT           "", IDC_SETUP_OPENING, 14, 140, 292, 10
+    EDITTEXT        IDC_SETUP_LOG, 14, 78, 292, 176,
                     ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
-    DEFPUSHBUTTON   "&Set up", IDOK, 183, 288, 52, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 241, 288, 52, 14
+    // Footer.
+    CONTROL         "", IDC_SETUP_RULE, "Static", SS_ETCHEDHORZ, 0, 266, 320, 1
+    LTEXT           "An administrator account is needed once, to install.", IDC_SETUP_FOOT, 14, 276, 130, 18
+    CONTROL         "<a>Advanced</a>", IDC_SETUP_ADVANCED, "SysLink", WS_TABSTOP, 150, 280, 50, 10
+    PUSHBUTTON      "Cancel", IDCANCEL, 116, 276, 90, 16
+    DEFPUSHBUTTON   "Set up and connect", IDOK, 212, 276, 94, 16
 END
 
-// ── connect page ──────────────────────────────────────────────────────────
-IDD_CONNECT DIALOGEX 0, 0, 260, 150
+// ── home: the paired Mac ──────────────────────────────────────────────────
+// The white card behind the middle controls is painted by gui.cpp (WM_ERASEBKGND).
+IDD_CONNECT DIALOGEX 0, 0, 300, 236
 STYLE DS_SHELLFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "scshr"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT           "", IDC_CONN_MAC, 7, 7, 246, 10
-    LTEXT           "", IDC_CONN_STATUS, 7, 21, 190, 10
-    PUSHBUTTON      "C&heck", IDC_CONN_CHECK, 203, 18, 50, 14
-    LTEXT           "Mac user name", IDC_CONN_USER_LBL, 7, 40, 246, 8
-    EDITTEXT        IDC_CONN_USER, 7, 50, 246, 14, ES_AUTOHSCROLL
-    LTEXT           "Password", IDC_CONN_PASS_LBL, 7, 70, 246, 8
-    EDITTEXT        IDC_CONN_PASS, 7, 80, 246, 14, ES_PASSWORD | ES_AUTOHSCROLL
-    AUTOCHECKBOX    "&Remember password", IDC_CONN_REMEMBER, 7, 100, 150, 10
-    PUSHBUTTON      "Set up a&gain", IDC_CONN_SETUP_AGAIN, 7, 122, 55, 14
-    PUSHBUTTON      "&Options...", IDC_CONN_OPTIONS, 66, 122, 45, 14
-    PUSHBUTTON      "Re&move", IDC_CONN_REMOVE, 115, 122, 45, 14
-    DEFPUSHBUTTON   "&Connect", IDOK, 195, 122, 58, 14
+    PUSHBUTTON      "...", IDC_CONN_MENU, 262, 8, 24, 14
+    ICON            IDI_APP, IDC_CONN_ICON, 138, 36, 21, 20, SS_CENTERIMAGE
+    CTEXT           "", IDC_CONN_MAC, 24, 64, 252, 16
+    CTEXT           "", IDC_CONN_STATUS, 24, 84, 252, 10
+    CTEXT           "", IDC_CONN_PROBLEM, 24, 96, 252, 26
+    DEFPUSHBUTTON   "&Connect", IDOK, 100, 126, 100, 18
+    // 0x0002 = LWS_TRANSPARENT: the card behind it shows through.
+    CONTROL         "", IDC_CONN_AS, "SysLink", WS_TABSTOP | 0x0002, 24, 152, 252, 10
+    LTEXT           "Mac user name", IDC_CONN_USER_LBL, 24, 150, 122, 8
+    EDITTEXT        IDC_CONN_USER, 24, 160, 122, 14, ES_AUTOHSCROLL
+    LTEXT           "Password", IDC_CONN_PASS_LBL, 154, 150, 122, 8
+    EDITTEXT        IDC_CONN_PASS, 154, 160, 122, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    AUTOCHECKBOX    "&Remember password", IDC_CONN_REMEMBER, 24, 180, 200, 10
+    AUTOCHECKBOX    "Connect as soon as scshr &opens", IDC_CONN_AUTO, 14, 212, 272, 10
 END
 
 // ── options ───────────────────────────────────────────────────────────────
@@ -118,4 +138,18 @@ BEGIN
     EDITTEXT        IDC_PWD_EDIT, 7, 37, 226, 14, ES_PASSWORD | ES_AUTOHSCROLL
     DEFPUSHBUTTON   "C&ontinue", IDOK, 118, 60, 55, 14
     PUSHBUTTON      "S&kip", IDCANCEL, 178, 60, 55, 14
+END
+
+// ── reconnect panel: modeless, over the session window when the connection drops ─────────────
+IDD_RECONNECT DIALOGEX 0, 0, 220, 88
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_BORDER
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_RC_TITLE, 12, 10, 196, 12
+    LTEXT           "", IDC_RC_TEXT, 12, 26, 196, 18
+    // "msctls_progress32" + PBS_SMOOTH (0x01).
+    CONTROL         "", IDC_RC_PROGRESS, "msctls_progress32", WS_CHILD | WS_VISIBLE | 0x01, 12, 51, 146, 6
+    RTEXT           "", IDC_RC_TRY, 160, 49, 48, 10
+    PUSHBUTTON      "Disconnect", IDCANCEL, 98, 66, 52, 14
+    DEFPUSHBUTTON   "Try now", IDOK, 156, 66, 52, 14
 END
