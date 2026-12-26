@@ -68,6 +68,8 @@
 #define IDC_OPT_SESSION_LBL        1203
 #define IDC_OPT_SEPARATE           1204
 #define IDC_OPT_SHARED             1205
+#define IDC_OPT_LANGUAGE_LBL       1206
+#define IDC_OPT_LANGUAGE           1207
 #ifndef IDC_STATIC
 #define IDC_STATIC                 -1
 #endif

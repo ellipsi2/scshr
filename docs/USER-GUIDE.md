@@ -77,6 +77,11 @@ and your account must not already be signed in at the Mac). If you would rather 
 same screen as the person at the Mac, choose **Options…** and pick **Share their screen**; they then
 have to click **Allow** on the Mac.
 
+scshr speaks English, Korean (한국어) and Japanese (日本語). It follows the Windows display language
+(the first of your preferred languages in *Settings › Time & language › Language & region* that it
+knows, otherwise English); to choose one yourself, pick it under **Language** in **Options…**. Until a Mac
+is set up, the setup window always follows Windows.
+
 While connected:
 
 * Your mouse and keyboard act on the Mac. The Windows key works as the Mac's ⌘ (Command) key,

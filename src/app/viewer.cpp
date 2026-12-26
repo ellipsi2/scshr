@@ -11,6 +11,7 @@
 
 #include "app/app.h"
 #include "app/audio.h"
+#include "app/i18n.h"
 #include "app/resource.h"
 #include "app/tunnel_cli.h"
 #include "common/clock.h"
@@ -119,26 +120,26 @@ public:
     // Counting down to attempt `attempt` of `total`; `last_error` is why the previous attempt failed.
     void waiting(int attempt, int total, const std::string& last_error) {
         keep_only_disconnect();
-        set(IDC_RC_TITLE, "Reconnecting to " + label_);
-        set(IDC_RC_TEXT, last_error.empty() ? std::string("The link dropped. scshr keeps this window and tries again by itself.")
-                                            : "Not yet: " + shorten(last_error));
+        set(IDC_RC_TITLE, trf("Reconnecting to {0}", {label_}));
+        set(IDC_RC_TEXT, last_error.empty() ? std::string(tr("The link dropped. scshr keeps this window and tries again by itself."))
+                                            : trf("Not yet: {0}", {shorten(last_error)}));
         progress(attempt - 1, total);
-        set(IDC_RC_TRY, "Try " + std::to_string(attempt) + " of " + std::to_string(total));
-        set(IDOK, "Try now");
+        set(IDC_RC_TRY, trf("Try {0} of {1}", {std::to_string(attempt), std::to_string(total)}));
+        set(IDOK, tr("Try now"));
         EnableWindow(GetDlgItem(dlg_, IDOK), TRUE);
     }
     void connecting(int attempt, int total) {
         keep_only_disconnect();
-        set(IDC_RC_TEXT, "Connecting...");
+        set(IDC_RC_TEXT, tr("Connecting..."));
         progress(attempt, total);
         EnableWindow(GetDlgItem(dlg_, IDOK), FALSE);
     }
     void gave_up(const std::string& last_error) {
         keep_only_disconnect();
-        set(IDC_RC_TITLE, "Could not reconnect to " + label_);
-        set(IDC_RC_TEXT, last_error.empty() ? std::string("The Mac did not answer.") : shorten(last_error));
+        set(IDC_RC_TITLE, trf("Could not reconnect to {0}", {label_}));
+        set(IDC_RC_TEXT, last_error.empty() ? std::string(tr("The Mac did not answer.")) : shorten(last_error));
         set(IDC_RC_TRY, "");
-        set(IDOK, "Try again");
+        set(IDOK, tr("Try again"));
         EnableWindow(GetDlgItem(dlg_, IDOK), TRUE);
     }
 
@@ -163,7 +164,7 @@ private:
     static INT_PTR CALLBACK proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         auto* self = reinterpret_cast<ReconnectPanel*>(GetWindowLongPtrA(dlg, DWLP_USER));
         switch (msg) {
-        case WM_INITDIALOG: SetWindowLongPtrA(dlg, DWLP_USER, lp); return TRUE;
+        case WM_INITDIALOG: SetWindowLongPtrA(dlg, DWLP_USER, lp); localize_dialog(dlg); return TRUE;
         case WM_COMMAND:
             if (!self) break;
             if (LOWORD(wp) == IDOK) { if (IsWindowEnabled(GetDlgItem(dlg, IDOK))) self->action_ = Action::TryNow; return TRUE; }
@@ -333,7 +334,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
     int primary_id = 0;
 
     RendererConfig rc; rc.adapter_override = a.adapter; rc.present_mode = a.present;
-    try { renderer.init(window->hwnd(), rc); } catch (const std::exception& e) { LOG_ERROR("app", "renderer init failed: %s", e.what()); return {ViewerExit::Error, std::string("The graphics device could not be prepared: ") + e.what(), 1}; }
+    try { renderer.init(window->hwnd(), rc); } catch (const std::exception& e) { LOG_ERROR("app", "renderer init failed: %s", e.what()); return {ViewerExit::Error, trf("The graphics device could not be prepared: {0}", {e.what()}), 1}; }
     primary_id = 0; primary.id = 0;
     GpuDevice gpu = renderer.gpu();
 
@@ -423,7 +424,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
         renderer.clear_cursor();
         renderer.set_crop(primary_id, std::nullopt);   // the new session lays out its monitors afresh
         if (hook) hook->set_window(window->hwnd());    // focus may have been in a secondary window just closed
-        window->set_title("scshr — " + label + " — Reconnecting…");
+        window->set_title("scshr — " + label + " — " + tr("Reconnecting…"));
 
         ReconnectPanel panel(window->hwnd(), label);
         modeless = panel.hwnd();
@@ -467,7 +468,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
                 auto f = session->decoder()->take_latest(0);
                 if (f) { cw0 = f->frame_width(); ch0 = f->frame_height() * session->num_tiles(); canvas_w = cw0; canvas_h = ch0; }
             }
-            if (cw0 == 0 || ch0 == 0) { LOG_ERROR("app", "no decoded frame within 10 s"); session->close(); return {ViewerExit::Error, "No picture arrived from the Mac within 10 seconds.", 1}; }
+            if (cw0 == 0 || ch0 == 0) { LOG_ERROR("app", "no decoded frame within 10 s"); session->close(); return {ViewerExit::Error, tr("No picture arrived from the Mac within 10 seconds."), 1}; }
         }
         auto [sw0, sh0] = session->scaled_dims();
         const int ntiles = session->num_tiles();
@@ -475,7 +476,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
         renderer.set_canvas(cw0, ch0, ntiles);
         // Title = connection status; refreshed once a second in the render loop (title_for_status below).
         std::string primary_title_prefix = "scshr — " + label;
-        window->set_title(primary_title_prefix + " — Connected");
+        window->set_title(primary_title_prefix + " — " + tr("Connected"));
         renderer.set_cursor_scale(float(sc.advertise.hidpi_scale));
         // --display N crop / auto per-monitor
         int display_idx = -1; bool display_all = true;
@@ -493,7 +494,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
             if (closed) break;
             // Reap secondary windows the user closed.
             for (size_t i = 1; i < views.size();) { if (views[i]->window->closed()) { renderer.remove_window(views[i]->id); views.erase(views.begin() + ptrdiff_t(i)); } else ++i; }
-            if (!session->is_connected()) { LOG_ERROR("app", "connection lost — closing viewer"); window->set_title(primary_title_prefix + " — Connection lost"); connection_lost = true; break; }
+            if (!session->is_connected()) { LOG_ERROR("app", "connection lost — closing viewer"); window->set_title(primary_title_prefix + " — " + tr("Connection lost")); connection_lost = true; break; }
             if (renderer.device_lost()) break;
             // Cursor shape from the session thread → GPU texture on this thread.
             { std::lock_guard<std::mutex> lk(cursor_mu); if (have_pending_cursor) { have_pending_cursor = false; if (pending_cursor) { renderer.set_cursor_image(CursorImage{pending_cursor->w, pending_cursor->h, pending_cursor->hx, pending_cursor->hy, pending_cursor->rgba}); last_cursor = pending_cursor; cursor_dirty = true; } } }
@@ -522,12 +523,12 @@ ViewerResult run_viewer(ViewerOptions& a) {
                         // resolution is pinned (re-advertising the whole canvas to one window would distort the others).
                         dynamic_active = false;
                         renderer.set_crop(primary_id, CropRect{rects[0].x, rects[0].y, rects[0].w, rects[0].h});
-                        primary_title_prefix = "scshr — " + label + " — monitor 1";
+                        primary_title_prefix = "scshr — " + label + " — " + trf("monitor {0}", {"1"});
                         for (size_t i = 1; i < rects.size(); ++i) {
                             auto& r = rects[i];
                             auto v = std::make_unique<View>();
                             const int base = std::min(r.w, 1280);
-                            v->window = std::make_unique<Window>("scshr — monitor " + std::to_string(i + 1), base, std::max(1, base * r.h / std::max(1, r.w)), make_events(v.get()));
+                            v->window = std::make_unique<Window>("scshr — " + trf("monitor {0}", {std::to_string(i + 1)}), base, std::max(1, base * r.h / std::max(1, r.w)), make_events(v.get()));
                             v->window->lock_aspect(r.w, r.h);
                             v->id = renderer.add_window(v->window->hwnd());
                             renderer.set_crop(v->id, CropRect{r.x, r.y, r.w, r.h});
@@ -585,17 +586,17 @@ ViewerResult run_viewer(ViewerOptions& a) {
                     if (kbps >= 1000) std::snprintf(b, 32, "%.1f Mbps", kbps / 1000.0); else std::snprintf(b, 32, "%.0f kbps", kbps);
                     return std::string(b);
                 };
-                std::string t = primary_title_prefix + " — Connected";
+                std::string t = primary_title_prefix + " — " + tr("Connected");
                 {
                     auto [cw, ch] = session->canvas_dims();
                     if (cw > 0 && ch > 0) t += " · " + std::to_string(cw) + "×" + std::to_string(ch);
                     const std::string codec = session->codec_name();   // "H.264/AVC" | "HEVC" | "unknown"
                     if (!codec.empty() && codec != "unknown") t += " · " + codec;
                     if (any_frame_ever) t += " · " + std::to_string(int(fps + 0.5)) + " fps";
-                    if (dt > 0) t += " · " + rate(vkbps) + " video";
+                    if (dt > 0) t += " · " + trf("{0} video", {rate(vkbps)});
                     // Audio is listed only once it has actually arrived; without a sink, relay or permission it is
                     // simply absent from the title.
-                    if (dt > 0 && abytes > 0) t += " · " + rate(akbps) + " audio";
+                    if (dt > 0 && abytes > 0) t += " · " + trf("{0} audio", {rate(akbps)});
                 }
                 if (t != last_title_text) { window->set_title(t); last_title_text = t; }
             }
@@ -619,7 +620,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
     if (sink) sink->stop();
     if (session) session->close();
     LOG_INFO("app", "session closed");
-    if (connection_lost && !closed) return {ViewerExit::ConnectionLost, "The connection to " + label + " was lost.", 0};
+    if (connection_lost && !closed) return {ViewerExit::ConnectionLost, trf("The connection to {0} was lost.", {label}), 0};
     return {};
 }
 

@@ -1,6 +1,8 @@
 // Launcher resources: application icon, manifest (elevation + comctl32 v6 + per-monitor DPI),
 // version stamp, the four launcher dialogs and the reconnect panel. Dialog text is deliberately plain ASCII; the
-// GUI fills in anything that needs typography at runtime.
+// GUI fills in anything that needs typography at runtime. The text here is English and doubles as the key into
+// the Korean and Japanese catalog (app/i18n.cpp), which localize_dialog() applies when a dialog opens; controls
+// are sized for the longest of the three languages.
 #include <windows.h>
 
 #include "resource.h"
@@ -62,12 +64,12 @@ BEGIN
     LTEXT           "Password", IDC_SETUP_PASS_LBL, 164, 170, 142, 8
     EDITTEXT        IDC_SETUP_PASS, 164, 180, 142, 14, ES_PASSWORD | ES_AUTOHSCROLL
     AUTOCHECKBOX    "Also use this account to connect (the password is kept in Windows Credential Manager)", IDC_SETUP_REUSE, 14, 200, 292, 18, BS_MULTILINE | BS_TOP
-    LTEXT           "SSH port", IDC_SETUP_SSH_PORT_LBL, 14, 226, 36, 8
-    EDITTEXT        IDC_SETUP_SSH_PORT, 52, 224, 36, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "Tunnel port", IDC_SETUP_PORT_LBL, 100, 226, 42, 8
-    EDITTEXT        IDC_SETUP_PORT, 144, 224, 40, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "Public address (if different)", IDC_SETUP_ENDPOINT_LBL, 14, 246, 100, 8
-    EDITTEXT        IDC_SETUP_ENDPOINT, 118, 244, 188, 14, ES_AUTOHSCROLL
+    LTEXT           "SSH port", IDC_SETUP_SSH_PORT_LBL, 14, 226, 44, 8
+    EDITTEXT        IDC_SETUP_SSH_PORT, 60, 224, 36, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "Tunnel port", IDC_SETUP_PORT_LBL, 108, 226, 56, 8
+    EDITTEXT        IDC_SETUP_PORT, 166, 224, 40, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "Public address (if different)", IDC_SETUP_ENDPOINT_LBL, 14, 246, 104, 8
+    EDITTEXT        IDC_SETUP_ENDPOINT, 120, 244, 186, 14, ES_AUTOHSCROLL
     // Running / done / failed pages.
     LTEXT           "", IDC_SETUP_STATUS, 14, 30, 292, 10
     // "msctls_progress32" + PBS_SMOOTH (0x01).
@@ -83,7 +85,7 @@ BEGIN
     // Footer.
     CONTROL         "", IDC_SETUP_RULE, "Static", SS_ETCHEDHORZ, 0, 266, 320, 1
     LTEXT           "An administrator account is needed once, to install.", IDC_SETUP_FOOT, 14, 276, 130, 18
-    CONTROL         "<a>Advanced</a>", IDC_SETUP_ADVANCED, "SysLink", WS_TABSTOP, 150, 280, 50, 10
+    CONTROL         "<a>Advanced</a>", IDC_SETUP_ADVANCED, "SysLink", WS_TABSTOP, 150, 280, 58, 10
     PUSHBUTTON      "Cancel", IDCANCEL, 116, 276, 90, 16
     DEFPUSHBUTTON   "Set up and connect", IDOK, 212, 276, 94, 16
 END
@@ -112,7 +114,7 @@ BEGIN
 END
 
 // ── options ───────────────────────────────────────────────────────────────
-IDD_OPTIONS DIALOGEX 0, 0, 260, 168
+IDD_OPTIONS DIALOGEX 0, 0, 260, 200
 STYLE DS_SHELLFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Options"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
@@ -123,9 +125,11 @@ BEGIN
     LTEXT           "If someone is using the Mac at the same time:", IDC_OPT_SESSION_LBL, 7, 62, 246, 8
     AUTORADIOBUTTON "Use my own separate session (they keep their screen; I sign in with my account)", IDC_OPT_SEPARATE, 13, 75, 240, 20, BS_MULTILINE | WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Share their screen (they must click Allow on the Mac; one mouse and keyboard for both)", IDC_OPT_SHARED, 13, 98, 240, 20, BS_MULTILINE
-    LTEXT           "A separate session needs macOS 14 or newer and an account that is not already signed in at the Mac; otherwise the screen is shared.", IDC_STATIC, 13, 121, 240, 18
-    DEFPUSHBUTTON   "OK", IDOK, 145, 147, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 203, 147, 50, 14
+    LTEXT           "A separate session needs macOS 14 or newer and an account that is not already signed in at the Mac; otherwise the screen is shared.", IDC_STATIC, 13, 121, 240, 26
+    LTEXT           "Language", IDC_OPT_LANGUAGE_LBL, 7, 152, 246, 8
+    COMBOBOX        IDC_OPT_LANGUAGE, 7, 163, 246, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 145, 180, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 203, 180, 50, 14
 END
 
 // ── password prompt (used when removing the pairing) ──────────────────────

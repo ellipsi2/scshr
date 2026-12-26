@@ -1,5 +1,6 @@
 #include "app/setup.h"
 
+#include "app/i18n.h"
 #include "app/ssh_client.h"
 #include "app/tunnel_cli.h"
 #include "tunnel/win_tunnel.h"
@@ -120,11 +121,11 @@ struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("cancel
 
 std::string headline_for(const SshError& e) {
     switch (e.kind) {
-        case SshError::Kind::Auth: return "The Mac rejected the user name or password";
-        case SshError::Kind::HostKeyChanged: return "The Mac's identity has changed";
-        case SshError::Kind::Timeout: return "The Mac took too long to answer";
-        case SshError::Kind::Network: return "This PC cannot reach the Mac";
-        default: return "The Mac did not respond as expected";
+        case SshError::Kind::Auth: return tr("The Mac rejected the user name or password");
+        case SshError::Kind::HostKeyChanged: return tr("The Mac's identity has changed");
+        case SshError::Kind::Timeout: return tr("The Mac took too long to answer");
+        case SshError::Kind::Network: return tr("This PC cannot reach the Mac");
+        default: return tr("The Mac did not respond as expected");
     }
 }
 
@@ -208,7 +209,7 @@ Preflight parse_preflight(const std::string& text) {
         else if (k == "firewall") p.firewall = v;
     }
     p.ok = !p.macos_version.empty() && !p.arch.empty();
-    if (!p.ok) p.error = "The Mac did not report what it is running.";
+    if (!p.ok) p.error = tr("The Mac did not report what it is running.");
     return p;
 }
 
@@ -219,7 +220,7 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
     const auto say = [&](const std::string& s) { if (pr.on_log) pr.on_log(s); };
     const auto step = [&](int n, const char* title) {
         if (pr.cancelled && pr.cancelled()) throw Cancelled();
-        if (pr.on_step) pr.on_step(n, kSteps, title);
+        if (pr.on_step) pr.on_step(n, kSteps, tr(title));
     };
 
     std::unique_ptr<SshClient> ssh;
@@ -241,33 +242,34 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
     };
     const auto require = [&](const SshResult& r, const char* what) {
         if (r.exit_code == 0) return;
-        if (looks_like_sudo_refusal(r)) throw std::runtime_error("The Mac account must be an administrator (sudo)");
-        if (r.exit_code < 0) throw std::runtime_error(std::string(what) + ": the step did not finish cleanly");
+        if (looks_like_sudo_refusal(r)) throw std::runtime_error(tr("The Mac account must be an administrator (sudo)"));
+        if (r.exit_code < 0) throw std::runtime_error(trf("{0}: the step did not finish cleanly", {tr(what)}));
         const std::string why = tail(r.stderr_text.empty() ? r.stdout_text : r.stderr_text, 3);
-        throw std::runtime_error(std::string(what) + (why.empty() ? "" : ": " + why));
+        throw std::runtime_error(std::string(tr(what)) + (why.empty() ? "" : ": " + why));
     };
     // Best-effort undo of step 4, using the SSH session and temp dir that are still open.
     const auto rollback_mac = [&]() -> std::string {
         try {
             const SshResult r = run_helper("uninstall", 300);
-            if (r.exit_code == 0) return "The Mac was returned to how it was.";
+            if (r.exit_code == 0) return tr("The Mac was returned to how it was.");
         } catch (...) {
         }
-        return "The Mac could not be put back, so it still allows Screen Sharing only through this PC. "
-               "To undo that, run this on the Mac: sudo /usr/local/libexec/scshr-macos-tunnel.sh uninstall";
+        return tr("The Mac could not be put back, so it still allows Screen Sharing only through this PC. "
+                  "To undo that, run this on the Mac: sudo /usr/local/libexec/scshr-macos-tunnel.sh uninstall");
     };
 
     try {
         if (!is_elevated())
-            throw std::runtime_error("Setting up the tunnel needs Administrator rights on this PC.");
+            throw std::runtime_error(tr("Setting up the tunnel needs Administrator rights on this PC."));
 
         std::string host;
         uint16_t port = 22;
         if (!parse_ssh_host(trim(req.ssh_host), host, port))
-            throw std::runtime_error("\"" + req.ssh_host + "\" is not a valid Mac address. Use a name like "
-                                     "\"my-mac.local\", or \"my-mac.local:2222\" for a different SSH port.");
+            throw std::runtime_error(trf("\"{0}\" is not a valid Mac address. Use a name like "
+                                         "\"my-mac.local\", or \"my-mac.local:2222\" for a different SSH port.",
+                                         {req.ssh_host}));
         if (trim(req.ssh_user).empty())
-            throw std::runtime_error("Enter the name of an administrator account on the Mac.");
+            throw std::runtime_error(tr("Enter the name of an administrator account on the Mac."));
 
         // A pinned host key belongs to one Mac at one address. Pointing setup at a different machine
         // is a new trust decision, not a key change, so only pin when the address is the stored one.
@@ -291,7 +293,7 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         const SshResult mk = ssh->exec("mktemp -d /tmp/scshr-setup.XXXXXX", {}, 30);
         tmpdir = trim(mk.stdout_text);
         if (mk.exit_code != 0 || tmpdir.rfind("/tmp/scshr-setup.", 0) != 0)
-            throw std::runtime_error("The Mac would not create a temporary folder for the setup files.");
+            throw std::runtime_error(tr("The Mac would not create a temporary folder for the setup files."));
         cleanup.f = [&ssh, tmpdir] {
             if (ssh) ssh->exec("rm -rf " + sh_quote(tmpdir), {}, 30);
         };
@@ -301,9 +303,9 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         for (const char* name : kHelperFiles) {
             const auto blob = read_file(local + name);
             if (!blob)
-                throw std::runtime_error("The macOS helper files are missing next to scshr.exe (mac\\" +
-                                         std::string(name) + "). Reinstall scshr.");
-            say(std::string("Copying ") + name + " (" + std::to_string(blob->size() / 1024) + " KB)…");
+                throw std::runtime_error(trf("The macOS helper files are missing next to scshr.exe (mac\\{0}). Reinstall scshr.",
+                                             {name}));
+            say(trf("Copying {0} ({1} KB)…", {name, std::to_string(blob->size() / 1024)}));
             ssh->upload(tmpdir + "/" + name, *blob, 0755);
         }
         ssh->exec("chmod 755 " + sh_quote(tmpdir + "/scshr-tunnel-darwin-arm64") + " " +
@@ -315,22 +317,22 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         const SshResult pfr = run_helper("preflight", 120);
         const Preflight pf = parse_preflight(pfr.stdout_text);
         if (pfr.exit_code != 0 && looks_like_sudo_refusal(pfr))
-            throw std::runtime_error("The Mac account must be an administrator (sudo)");
+            throw std::runtime_error(tr("The Mac account must be an administrator (sudo)"));
         if (!pf.ok) throw std::runtime_error(pf.error + " " + tail(pfr.stderr_text, 2));
         out.mac_arch = pf.arch;
         out.macos_version = pf.macos_version;
-        say("macOS " + pf.macos_version + " on " + pf.arch + ".");
+        say(trf("macOS {0} on {1}.", {pf.macos_version, pf.arch}));
         if (pf.helper == "missing")
-            throw std::runtime_error("The tunnel helper for this Mac's processor did not arrive. Try Set up again.");
+            throw std::runtime_error(tr("The tunnel helper for this Mac's processor did not arrive. Try Set up again."));
         if (pf.arch == "x86_64")
-            out.warnings.push_back("This is an Intel Mac. High Performance mode needs an Apple silicon Mac, so the "
-                                   "picture quality will be lower.");
+            out.warnings.push_back(tr("This is an Intel Mac. High Performance mode needs an Apple silicon Mac, so the "
+                                      "picture quality will be lower."));
         if (major_version(pf.macos_version) > 0 && major_version(pf.macos_version) < 14)
-            out.warnings.push_back("This Mac runs macOS " + pf.macos_version +
-                                   ". High Performance screen sharing needs macOS 14 or newer.");
+            out.warnings.push_back(trf("This Mac runs macOS {0}. High Performance screen sharing needs macOS 14 or newer.",
+                                       {pf.macos_version}));
         if (pf.firewall == "on")
-            out.warnings.push_back("The Mac's firewall is on; scshr registered its helper with it. If the connection "
-                                   "test fails, check System Settings > Network > Firewall.");
+            out.warnings.push_back(tr("The Mac's firewall is on; scshr registered its helper with it. If the connection "
+                                      "test fails, check System Settings > Network > Firewall."));
 
         // 4 ── build the Mac half
         step(4, "Setting up the Mac");
@@ -342,8 +344,8 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         mac_needs_rollback = true;
         const std::string server_code = extract_server_code(initr.stdout_text);
         if (server_code.empty())
-            throw std::runtime_error("The Mac did not return a pairing code. " + tail(initr.stdout_text, 3));
-        say("The Mac produced its pairing code.");
+            throw std::runtime_error(trf("The Mac did not return a pairing code. {0}", {tail(initr.stdout_text, 3)}));
+        say(tr("The Mac produced its pairing code."));
 
         // 5 ── build the Windows half
         step(5, "Setting up this PC");
@@ -381,19 +383,18 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
 
         // 8 ── verify
         step(8, "Testing the connection");
-        say("Waking the tunnel…");
+        say(tr("Waking the tunnel…"));
         const bool pings = ping_peer(mac_ip, 20000, pr.cancelled);   // the first echo also starts the handshake
         TunnelStatus ts;
         std::string status_err;
         if (query_status(ts, status_err)) out.handshake_seen = ts.last_handshake_unix > 0;
-        if (pings) say("The Mac answered on the tunnel address.");
+        if (pings) say(tr("The Mac answered on the tunnel address."));
 
         if (!out.handshake_seen) {
             out.ok = false;
-            out.headline = "This PC cannot reach the Mac's tunnel port";
-            out.detail = "UDP port " + std::to_string(unsigned(req.listen_port)) + " must reach the Mac. If the Mac "
-                         "is behind a home router, forward UDP port " + std::to_string(unsigned(req.listen_port)) +
-                         " to the Mac and run Set up again.";
+            out.headline = tr("This PC cannot reach the Mac's tunnel port");
+            out.detail = trf("UDP port {0} must reach the Mac. If the Mac is behind a home router, forward UDP port {0} "
+                             "to the Mac and run Set up again.", {std::to_string(unsigned(req.listen_port))});
             return out;
         }
 
@@ -403,31 +404,31 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         // Management serves the same port, so a banner is better evidence than the launchd report.
         if (!out.screen_sharing_reachable) {
             if (!ss_enabled)
-                out.warnings.push_back("Screen Sharing is still off on the Mac. Turn on \"Screen Sharing\" in System "
-                                       "Settings > General > Sharing.");
+                out.warnings.push_back(tr("Screen Sharing is still off on the Mac. Turn on \"Screen Sharing\" in System "
+                                          "Settings > General > Sharing."));
             out.ok = false;
-            out.headline = "The tunnel is working but Screen Sharing did not answer";
-            out.detail = "The Mac is reachable, but nothing answered on the screen sharing port. Turn on \"Screen "
-                         "Sharing\" in System Settings > General > Sharing on the Mac, then use Check connection.";
+            out.headline = tr("The tunnel is working but Screen Sharing did not answer");
+            out.detail = tr("The Mac is reachable, but nothing answered on the screen sharing port. Turn on \"Screen "
+                            "Sharing\" in System Settings > General > Sharing on the Mac, then use Check connection.");
             return out;
         }
 
         out.ok = true;
-        out.headline = "Your Mac is ready to use";
-        out.detail = "The tunnel is up and the Mac answered on the screen sharing port (" + banner +
-                     "). You can start a session now.";
+        out.headline = tr("Your Mac is ready to use");
+        out.detail = trf("The tunnel is up and the Mac answered on the screen sharing port ({0}). You can start a "
+                         "session now.", {banner});
         return out;
     } catch (const Cancelled&) {
         out.ok = false;
-        out.headline = "Setup was stopped";
-        out.detail = mac_needs_rollback ? rollback_mac() : "Nothing further was changed on the Mac.";
+        out.headline = tr("Setup was stopped");
+        out.detail = mac_needs_rollback ? rollback_mac() : tr("Nothing further was changed on the Mac.");
         return out;
     } catch (const SshError& e) {
         out.ok = false;
         // A cancel surfaces from the SSH wait loops as a timeout; report it as the stop it was.
         if (pr.cancelled && pr.cancelled()) {
-            out.headline = "Setup was stopped";
-            out.detail = mac_needs_rollback ? rollback_mac() : "Nothing further was changed on the Mac.";
+            out.headline = tr("Setup was stopped");
+            out.detail = mac_needs_rollback ? rollback_mac() : tr("Nothing further was changed on the Mac.");
             return out;
         }
         out.headline = headline_for(e);
@@ -436,7 +437,7 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         return out;
     } catch (const std::exception& e) {
         out.ok = false;
-        out.headline = "Setup did not finish";
+        out.headline = tr("Setup did not finish");
         out.detail = redact_secrets(e.what());
         if (mac_needs_rollback) out.detail += " " + rollback_mac();
         return out;
@@ -450,16 +451,16 @@ LinkStatus check_link(int timeout_ms) {
     const auto state = load_state();
     const auto settings = load_settings();
     if (!state) {
-        st.problem = "This PC has not been set up yet. Run Set up to connect it to your Mac.";
+        st.problem = tr("This PC has not been set up yet. Run Set up to connect it to your Mac.");
         return st;
     }
     st.configured = settings.has_value();
     if (!st.configured)
-        st.problem = "The tunnel is installed but the Mac details were not saved. Run Set up again.";
+        st.problem = tr("The tunnel is installed but the Mac details were not saved. Run Set up again.");
 
     st.service_running = service_state() == ServiceState::Running;
     if (!st.service_running && st.problem.empty())
-        st.problem = "The scshr tunnel service is not running on this PC. Run Set up again to repair it.";
+        st.problem = tr("The scshr tunnel service is not running on this PC. Run Set up again to repair it.");
 
     st.peer_pings = ping_peer(state->mac_ip, timeout_ms);
 
@@ -478,12 +479,11 @@ LinkStatus check_link(int timeout_ms) {
 
     if (st.problem.empty())
         st.problem = st.handshake_recent
-                         ? "The tunnel is up but the Mac is not answering Screen Sharing. Turn on \"Screen Sharing\" "
-                           "in System Settings > General > Sharing on the Mac."
-                         : "This PC cannot reach the Mac's tunnel port. UDP port " +
-                               std::to_string(unsigned(state->endpoint_port)) + " must reach the Mac. If the Mac is "
-                               "behind a home router, forward UDP port " +
-                               std::to_string(unsigned(state->endpoint_port)) + " to the Mac and run Set up again.";
+                         ? std::string(tr("The tunnel is up but the Mac is not answering Screen Sharing. Turn on "
+                                          "\"Screen Sharing\" in System Settings > General > Sharing on the Mac."))
+                         : trf("This PC cannot reach the Mac's tunnel port. UDP port {0} must reach the Mac. If the Mac "
+                               "is behind a home router, forward UDP port {0} to the Mac and run Set up again.",
+                               {std::to_string(unsigned(state->endpoint_port))});
     return st;
 }
 
@@ -495,7 +495,7 @@ std::vector<std::string> run_unpair(const SetupRequest* req, bool reset_identity
         try {
             std::string host;
             uint16_t port = 22;
-            if (!parse_ssh_host(trim(req->ssh_host), host, port)) throw std::runtime_error("the Mac address is not valid");
+            if (!parse_ssh_host(trim(req->ssh_host), host, port)) throw std::runtime_error(tr("the Mac address is not valid"));
             SshTarget t;
             t.host = host;
             t.port = port;
@@ -509,33 +509,32 @@ std::vector<std::string> run_unpair(const SetupRequest* req, bool reset_identity
             const SshResult mk = ssh.exec("mktemp -d /tmp/scshr-setup.XXXXXX", {}, 30);
             const std::string dir = trim(mk.stdout_text);
             if (mk.exit_code != 0 || dir.rfind("/tmp/scshr-setup.", 0) != 0)
-                throw std::runtime_error("the Mac would not create a temporary folder");
+                throw std::runtime_error(tr("the Mac would not create a temporary folder"));
             ssh.exec("chmod 700 " + sh_quote(dir), {}, 30);
             const auto blob = read_file(exe_dir() + "\\mac\\scshr-macos-tunnel.sh");
-            if (!blob) throw std::runtime_error("the macOS helper script is missing next to scshr.exe");
+            if (!blob) throw std::runtime_error(tr("the macOS helper script is missing next to scshr.exe"));
             ssh.upload(dir + "/scshr-macos-tunnel.sh", *blob, 0755);
             const SshResult r = ssh.exec("sudo -S -p '' /bin/bash " + sh_quote(dir + "/scshr-macos-tunnel.sh") +
                                              " uninstall" + (reset_identity ? " --reset-identity" : ""),
                                          req->password + "\n", 300);
             ssh.exec("rm -rf " + sh_quote(dir), {}, 30);
             const std::string text = tail(r.stdout_text + "\n" + r.stderr_text, 6);
-            lines.push_back(r.exit_code == 0 ? "The Mac was reset: " + text
-                                             : "The Mac could not be reset: " + text);
+            lines.push_back(trf(r.exit_code == 0 ? "The Mac was reset: {0}" : "The Mac could not be reset: {0}", {text}));
         } catch (const std::exception& e) {
-            lines.push_back(std::string("The Mac could not be reset: ") + redact_secrets(e.what()));
+            lines.push_back(trf("The Mac could not be reset: {0}", {redact_secrets(e.what())}));
         }
     }
     try {
         std::vector<std::string> removed;
         uninstall(reset_identity, removed);
-        if (removed.empty()) lines.push_back("This PC had nothing to remove.");
-        for (const auto& r : removed) lines.push_back("Removed " + r + " from this PC.");
+        if (removed.empty()) lines.push_back(tr("This PC had nothing to remove."));
+        for (const auto& r : removed) lines.push_back(trf("Removed {0} from this PC.", {r}));
     } catch (const std::exception& e) {
-        lines.push_back(std::string("This PC could not be fully cleaned up: ") + redact_secrets(e.what()));
+        lines.push_back(trf("This PC could not be fully cleaned up: {0}", {redact_secrets(e.what())}));
     }
     delete_settings();
     credential_delete(kScreenSharingCredential);
-    lines.push_back("The saved Mac details and password were removed from this PC.");
+    lines.push_back(tr("The saved Mac details and password were removed from this PC."));
     return lines;
 }
 

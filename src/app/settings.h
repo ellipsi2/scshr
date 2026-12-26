@@ -24,6 +24,7 @@ struct Settings {
     bool paired = false;              // set once the wizard completed end to end
     bool auto_connect = false;        // start the session as soon as the launcher opens (needs a saved password)
     std::string desktop_shortcut;     // path of the "<Mac>" desktop shortcut scshr made ("" = none), removed on unpair
+    std::string language = "auto";    // launcher language: "auto" (Windows display languages) | "en" | "ko" | "ja"
 };
 
 // Pure (unit-tested): text <-> struct. Serialisation is deterministic, one `key=value` per line.

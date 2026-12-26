@@ -55,6 +55,7 @@ Settings parse_into(const std::string& text, int& recognised) {
         else if (k == "paired") hit = parse_bool(v, s.paired);
         else if (k == "auto_connect") hit = parse_bool(v, s.auto_connect);
         else if (k == "desktop_shortcut") s.desktop_shortcut = v;
+        else if (k == "language") s.language = v;
         else hit = false;   // unknown key: ignored so old builds tolerate new fields
         if (hit) ++recognised;
     }
@@ -78,6 +79,7 @@ std::string serialize_settings(const Settings& s) {
     t += std::string("paired=") + (s.paired ? "1" : "0") + "\n";
     t += std::string("auto_connect=") + (s.auto_connect ? "1" : "0") + "\n";
     t += "desktop_shortcut=" + s.desktop_shortcut + "\n";
+    t += "language=" + s.language + "\n";
     return t;
 }
 

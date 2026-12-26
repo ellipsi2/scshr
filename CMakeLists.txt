@@ -121,6 +121,7 @@ add_library(scshr_app STATIC
   src/app/ssh_client.cpp
   src/app/setup.cpp
   src/app/discovery.cpp
+  src/app/i18n.cpp
   src/tunnel/win_tunnel.cpp
 )
 target_link_libraries(scshr_app PUBLIC scshr_core libssh2::libssh2 shell32 shcore iphlpapi crypt32 advapi32 ole32)
@@ -203,7 +204,7 @@ set_target_properties(scshr_tunnel_service PROPERTIES OUTPUT_NAME scshr-tunnel)
 target_include_directories(scshr_tunnel_service PRIVATE src)
 add_dependencies(scshr scshr_tunnel_service)
 
-add_executable(scshr_tests tests/test_main.cpp tests/test_crypto.cpp tests/test_protocol.cpp tests/test_media.cpp tests/test_tunnel.cpp tests/test_setup.cpp)
+add_executable(scshr_tests tests/test_main.cpp tests/test_crypto.cpp tests/test_protocol.cpp tests/test_media.cpp tests/test_tunnel.cpp tests/test_setup.cpp tests/test_i18n.cpp)
 target_link_libraries(scshr_tests PRIVATE scshr_app)
 enable_testing()
 add_test(NAME unit COMMAND scshr_tests)
