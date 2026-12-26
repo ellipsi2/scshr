@@ -31,20 +31,20 @@ std::unique_ptr<AacEldDecoder> AacEldDecoder::create(std::string* why) {
     HMODULE lib = nullptr;
     {
         // fdk-aac.dll bundled next to scshr.exe (tools/fetch_deps.ps1 / tools/package.ps1).
-        wchar_t exePath[MAX_PATH];
-        DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        char exePath[MAX_PATH];
+        DWORD n = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
         if (n > 0 && n < MAX_PATH) {
-            std::wstring p(exePath, n);
-            size_t slash = p.find_last_of(L"\\/");
-            if (slash != std::wstring::npos) {
+            std::string p(exePath, n);
+            size_t slash = p.find_last_of("\\/");
+            if (slash != std::string::npos) {
                 p.resize(slash + 1);
-                p += L"fdk-aac.dll";
-                lib = LoadLibraryW(p.c_str());
+                p += "fdk-aac.dll";
+                lib = LoadLibraryA(p.c_str());
             }
         }
     }
-    const wchar_t* names[] = {L"libfdk-aac-2.dll", L"fdk-aac.dll", L"libfdk-aac.dll"};
-    for (auto n : names) { if (lib) break; lib = LoadLibraryW(n); }
+    const char* names[] = {"libfdk-aac-2.dll", "fdk-aac.dll", "libfdk-aac.dll"};
+    for (auto n : names) { if (lib) break; lib = LoadLibraryA(n); }
     if (!lib) {
         // Common install locations (MSYS2 / scoop) — same search the reference uses.
         const char* dirs[] = {"C:\\msys64\\mingw64\\bin", "C:\\msys64\\ucrt64\\bin"};
@@ -138,14 +138,14 @@ std::unique_ptr<AudioSink> AudioSink::create(std::string* why) {
     hr = p.client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 200000, 0, &wf.Format, nullptr);
     if (FAILED(hr)) { if (why) { char b[64]; snprintf(b, sizeof b, "IAudioClient::Initialize failed 0x%08lx", hr); *why = b; } return nullptr; }
     p.client->GetBufferSize(&p.buffer_frames);
-    p.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    p.event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
     p.client->SetEventHandle(p.event);
     hr = p.client->GetService(IID_PPV_ARGS(&p.render));
     if (FAILED(hr)) { if (why) *why = "IAudioRenderClient unavailable"; return nullptr; }
     p.client->Start();
     Impl* pp = &p;
     p.thr = std::thread([pp] {
-        DWORD idx = 0; HANDLE task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &idx);
+        DWORD idx = 0; HANDLE task = AvSetMmThreadCharacteristicsA("Pro Audio", &idx);
         while (!pp->stop) {
             if (WaitForSingleObject(pp->event, 200) != WAIT_OBJECT_0) continue;
             UINT32 padding = 0; pp->client->GetCurrentPadding(&padding);

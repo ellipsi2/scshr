@@ -13,7 +13,6 @@
 #include "common/log.h"
 #include "tunnel/win_tunnel.h"
 
-#include <shellapi.h>
 #include <windows.h>
 
 #include <io.h>
@@ -57,16 +56,11 @@ int main(int argc, char** argv) {
     // Service entry point kept for installs made before the service got its own host
     // (scshr-tunnel.exe); the next Set up / `scshr init` re-points the service there.
     if (argc == 3 && std::string(argv[1]) == "/wireguard-service") {
-        int wargc = 0;
-        LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
-        if (!wargv || wargc != 3) return 2;
-        const int rc = tunnel::run_tunnel_service(wargv[2]);
-        LocalFree(wargv);
-        return rc;
+        return tunnel::run_tunnel_service(argv[2]);   // argv is UTF-8 (the manifest's active code page)
     }
 
-    if (argc == 1) exit_now(app::run_gui(GetModuleHandleW(nullptr), false));
-    if (argc == 2 && std::string(argv[1]) == "--connect") exit_now(app::run_gui(GetModuleHandleW(nullptr), true));
+    if (argc == 1) exit_now(app::run_gui(GetModuleHandleA(nullptr), false));
+    if (argc == 2 && std::string(argv[1]) == "--connect") exit_now(app::run_gui(GetModuleHandleA(nullptr), true));
 
     attach_parent_console();
 

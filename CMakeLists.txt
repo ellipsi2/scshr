@@ -69,7 +69,9 @@ add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
 target_compile_definitions(miniz PUBLIC MINIZ_NO_ARCHIVE_APIS MINIZ_NO_STDIO MINIZ_NO_TIME)
 
-add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+# No UNICODE: text is UTF-8 in std::string and the ...A functions take it, as every executable runs with the
+# UTF-8 active code page (scshr.manifest, src/app/utf8.manifest). common/utf8.h converts at UTF-16-only APIs.
+add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00)
 add_compile_options(/W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc /Zi /MP)
 add_compile_options("$<$<CONFIG:Release>:/O2>" "$<$<CONFIG:Release>:/Oi>" "$<$<CONFIG:Release>:/GL>")
 add_link_options("$<$<CONFIG:Release>:/LTCG>" "$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:REF>")
@@ -198,12 +200,18 @@ target_link_libraries(scshr_vectors PRIVATE scshr_core)
 # Manager and does not lock the application binary. Loads tunnel.dll from its own directory.
 add_executable(scshr_tunnel_service src/app/tunnel_service_main.cpp)
 set_target_properties(scshr_tunnel_service PROPERTIES OUTPUT_NAME scshr-tunnel)
+target_include_directories(scshr_tunnel_service PRIVATE src)
 add_dependencies(scshr scshr_tunnel_service)
 
 add_executable(scshr_tests tests/test_main.cpp tests/test_crypto.cpp tests/test_protocol.cpp tests/test_media.cpp tests/test_tunnel.cpp tests/test_setup.cpp)
 target_link_libraries(scshr_tests PRIVATE scshr_app)
 enable_testing()
 add_test(NAME unit COMMAND scshr_tests)
+
+# The UTF-8 active code page for every executable but scshr.exe (scshr.rc embeds scshr.manifest).
+foreach(tgt scshr_replay scshr_synth scshr_sender scshr_inputprobe scshr_bench scshr_vectors scshr_tunnel_service scshr_tests)
+  target_sources(${tgt} PRIVATE src/app/utf8.manifest)
+endforeach()
 
 # Copy runtime DLLs next to every executable.
 foreach(tgt scshr scshr_replay scshr_tests scshr_synth scshr_sender scshr_bench scshr_vectors)

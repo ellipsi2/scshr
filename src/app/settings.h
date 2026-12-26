@@ -30,7 +30,7 @@ struct Settings {
 std::string serialize_settings(const Settings& s);
 Settings parse_settings(const std::string& text);
 
-std::wstring settings_path();
+std::string settings_path();
 std::optional<Settings> load_settings();   // nullopt when the file is absent or has no fields
 void save_settings(const Settings& s);     // throws std::runtime_error on I/O failure
 void delete_settings();

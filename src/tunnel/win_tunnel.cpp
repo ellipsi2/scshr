@@ -1,6 +1,7 @@
 #include "tunnel/win_tunnel.h"
 
 #include "common/log.h"
+#include "common/utf8.h"
 
 #include <winsock2.h>   // must precede iphlpapi.h for the netioapi (route table) declarations
 #include <ws2tcpip.h>
@@ -30,9 +31,9 @@ namespace {
 
 // SYSTEM and the local Administrators group, full control, inheritable, DACL protected from
 // inheritance so nothing an installer left on %ProgramData% widens it.
-constexpr const wchar_t* kSecureSddl = L"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-constexpr const wchar_t* kServiceName = L"WireGuardTunnel$scshr";
-constexpr const wchar_t* kServiceDisplay = L"scshr WireGuard Tunnel";
+constexpr const char* kSecureSddl = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+constexpr const char* kServiceName = "WireGuardTunnel$scshr";
+constexpr const char* kServiceDisplay = "scshr WireGuard Tunnel";
 
 [[noreturn]] void fail(const std::string& what, DWORD err = GetLastError()) {
     char buf[256] = {};
@@ -44,44 +45,27 @@ constexpr const wchar_t* kServiceDisplay = L"scshr WireGuard Tunnel";
 
 }  // namespace
 
-// Exported helpers (also used by app/settings.cpp and app/setup.cpp).
-std::string narrow(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string s(size_t(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
-    std::wstring w(size_t(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), w.data(), n);
-    return w;
-}
-
-std::wstring exe_path() {
-    std::wstring buf(MAX_PATH, L'\0');
+std::string exe_path() {
+    std::string buf(MAX_PATH, '\0');
     for (;;) {
-        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), DWORD(buf.size()));
+        const DWORD n = GetModuleFileNameA(nullptr, buf.data(), DWORD(buf.size()));
         if (n == 0) fail("GetModuleFileName failed");
         if (n < buf.size()) { buf.resize(n); return buf; }
         buf.resize(buf.size() * 2);
     }
 }
 
-std::wstring exe_dir() {
-    std::wstring p = exe_path();
-    const size_t slash = p.find_last_of(L"\\/");
-    return slash == std::wstring::npos ? L"." : p.substr(0, slash);
+std::string exe_dir() {
+    std::string p = exe_path();
+    const size_t slash = p.find_last_of("\\/");
+    return slash == std::string::npos ? "." : p.substr(0, slash);
 }
 
 struct SecurityAttributes {
     SECURITY_ATTRIBUTES sa{};
     PSECURITY_DESCRIPTOR sd = nullptr;
     SecurityAttributes() {
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kSecureSddl, SDDL_REVISION_1, &sd, nullptr))
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(kSecureSddl, SDDL_REVISION_1, &sd, nullptr))
             fail("building the scshr security descriptor failed");
         sa.nLength = sizeof sa;
         sa.lpSecurityDescriptor = sd;
@@ -93,44 +77,44 @@ struct SecurityAttributes {
 };
 
 // Re-applies the restrictive DACL to an existing path (first run may have created it differently).
-void harden(const std::wstring& path, SE_OBJECT_TYPE type) {
+void harden(const std::string& path, SE_OBJECT_TYPE type) {
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kSecureSddl, SDDL_REVISION_1, &sd, nullptr))
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(kSecureSddl, SDDL_REVISION_1, &sd, nullptr))
         fail("building the scshr security descriptor failed");
     PACL dacl = nullptr;
     BOOL present = FALSE, defaulted = FALSE;
     const bool got = GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present;
-    const DWORD rc = got ? SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), type,
+    const DWORD rc = got ? SetNamedSecurityInfoA(const_cast<char*>(path.c_str()), type,
                                                  DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                                                  nullptr, nullptr, dacl, nullptr)
                          : ERROR_INVALID_PARAMETER;
     LocalFree(sd);
-    if (rc != ERROR_SUCCESS) fail("restricting permissions on " + narrow(path) + " failed", rc);
+    if (rc != ERROR_SUCCESS) fail("restricting permissions on " + path + " failed", rc);
 }
 
-void ensure_secure_dir(const std::wstring& dir) {
+void ensure_secure_dir(const std::string& dir) {
     SecurityAttributes sa;
-    if (!CreateDirectoryW(dir.c_str(), &sa.sa)) {
+    if (!CreateDirectoryA(dir.c_str(), &sa.sa)) {
         const DWORD err = GetLastError();
-        if (err != ERROR_ALREADY_EXISTS) fail("creating " + narrow(dir) + " failed", err);
+        if (err != ERROR_ALREADY_EXISTS) fail("creating " + dir + " failed", err);
         harden(dir, SE_FILE_OBJECT);
     }
 }
 
-void write_secure_file(const std::wstring& path, const std::string& data) {
+void write_secure_file(const std::string& path, const std::string& data) {
     SecurityAttributes sa;
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, &sa.sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) fail("writing " + narrow(path) + " failed");
+    HANDLE h = CreateFileA(path.c_str(), GENERIC_WRITE, 0, &sa.sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) fail("writing " + path + " failed");
     DWORD written = 0;
     const BOOL ok = WriteFile(h, data.data(), DWORD(data.size()), &written, nullptr) && written == data.size();
     const DWORD err = GetLastError();
     CloseHandle(h);
-    if (!ok) fail("writing " + narrow(path) + " failed", err);
+    if (!ok) fail("writing " + path + " failed", err);
     harden(path, SE_FILE_OBJECT);
 }
 
-std::optional<std::string> read_file(const std::wstring& path) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+std::optional<std::string> read_file(const std::string& path) {
+    HANDLE h = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return std::nullopt;
     std::string out;
     char buf[4096];
@@ -144,7 +128,7 @@ namespace {
 
 std::string dpapi_protect(const std::string& plain) {
     DATA_BLOB in{DWORD(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.data()))}, out{};
-    if (!CryptProtectData(&in, L"scshr WireGuard identity", nullptr, nullptr, nullptr, CRYPTPROTECT_LOCAL_MACHINE, &out))
+    if (!CryptProtectData(&in, to_utf16("scshr WireGuard identity").c_str(), nullptr, nullptr, nullptr, CRYPTPROTECT_LOCAL_MACHINE, &out))
         fail("DPAPI protect failed");
     std::string s(reinterpret_cast<char*>(out.pbData), out.cbData);
     SecureZeroMemory(out.pbData, out.cbData);
@@ -179,35 +163,35 @@ struct ScHandle {
 };
 
 // The service runs from scshr-tunnel.exe next to scshr.exe (see src/app/tunnel_service_main.cpp).
-std::wstring service_host_path() { return exe_dir() + L"\\scshr-tunnel.exe"; }
+std::string service_host_path() { return exe_dir() + "\\scshr-tunnel.exe"; }
 
-std::wstring service_command() {
-    return L"\"" + service_host_path() + L"\" /wireguard-service \"" + paths().conf + L"\"";
+std::string service_command() {
+    return "\"" + service_host_path() + "\" /wireguard-service \"" + paths().conf + "\"";
 }
 
 // The command line the installed service currently has, or "" when it does not exist.
-std::wstring installed_service_command() {
-    ScHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
-    if (!scm) return L"";
-    ScHandle svc(OpenServiceW(scm, kServiceName, SERVICE_QUERY_CONFIG));
-    if (!svc) return L"";
+std::string installed_service_command() {
+    ScHandle scm(OpenSCManagerA(nullptr, nullptr, SC_MANAGER_CONNECT));
+    if (!scm) return "";
+    ScHandle svc(OpenServiceA(scm, kServiceName, SERVICE_QUERY_CONFIG));
+    if (!svc) return "";
     DWORD need = 0;
-    QueryServiceConfigW(svc, nullptr, 0, &need);
-    if (need == 0) return L"";
+    QueryServiceConfigA(svc, nullptr, 0, &need);
+    if (need == 0) return "";
     std::vector<BYTE> buf(need);
-    auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
-    if (!QueryServiceConfigW(svc, cfg, need, &need) || !cfg->lpBinaryPathName) return L"";
+    auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGA*>(buf.data());
+    if (!QueryServiceConfigA(svc, cfg, need, &need) || !cfg->lpBinaryPathName) return "";
     return cfg->lpBinaryPathName;
 }
 
 bool luid_for_tunnel(NET_LUID& luid) {
-    return ConvertInterfaceAliasToLuid(widen(kTunnelName).c_str(), &luid) == NO_ERROR;
+    return ConvertInterfaceAliasToLuid(to_utf16(kTunnelName).c_str(), &luid) == NO_ERROR;
 }
 
 bool sockaddr_from_ipv4(const std::string& ip, SOCKADDR_INET& sa) {
     ZeroMemory(&sa, sizeof sa);
     sa.si_family = AF_INET;
-    return InetPtonW(AF_INET, widen(ip).c_str(), &sa.Ipv4.sin_addr) == 1;
+    return inet_pton(AF_INET, ip.c_str(), &sa.Ipv4.sin_addr) == 1;
 }
 
 bool best_route_luid(const std::string& ip, NET_LUID& out_luid, uint8_t& out_prefix) {
@@ -228,12 +212,12 @@ Paths paths() {
         PWSTR pd = nullptr;
         if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &pd))) fail("locating %ProgramData% failed");
         Paths q;
-        q.dir = std::wstring(pd) + L"\\scshr";
+        q.dir = from_utf16(pd) + "\\scshr";
         CoTaskMemFree(pd);
-        q.conf = q.dir + L"\\" + widen(kTunnelName) + L".conf";
-        q.identity = q.dir + L"\\identity.dpapi";
-        q.pubkey = q.dir + L"\\identity.pub";
-        q.state = q.dir + L"\\tunnel.state";
+        q.conf = q.dir + "\\" + std::string(kTunnelName) + ".conf";
+        q.identity = q.dir + "\\identity.dpapi";
+        q.pubkey = q.dir + "\\identity.pub";
+        q.state = q.dir + "\\tunnel.state";
         return q;
     }();
     return p;
@@ -250,21 +234,21 @@ bool is_elevated() {
 }
 
 int relaunch_elevated(int argc, char** argv) {
-    std::wstring args;
+    std::string args;
     for (int i = 1; i < argc; ++i) {
-        if (i > 1) args += L' ';
-        const std::wstring a = widen(argv[i]);
-        args += a.find(L' ') == std::wstring::npos ? a : (L"\"" + a + L"\"");
+        if (i > 1) args += ' ';
+        const std::string a = argv[i];
+        args += a.find(' ') == std::string::npos ? a : ("\"" + a + "\"");
     }
-    SHELLEXECUTEINFOW si{};
+    SHELLEXECUTEINFOA si{};
     si.cbSize = sizeof si;
     si.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    si.lpVerb = L"runas";
-    const std::wstring exe = exe_path();
+    si.lpVerb = "runas";
+    const std::string exe = exe_path();
     si.lpFile = exe.c_str();
     si.lpParameters = args.c_str();
     si.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&si)) {
+    if (!ShellExecuteExA(&si)) {
         const DWORD err = GetLastError();
         if (err == ERROR_CANCELLED) throw std::runtime_error("elevation was declined — scshr init needs Administrator to install the tunnel service");
         fail("relaunching elevated failed", err);
@@ -278,15 +262,15 @@ int relaunch_elevated(int argc, char** argv) {
 
 Components validate_components() {
     Components c;
-    c.tunnel_dll = exe_dir() + L"\\tunnel.dll";
-    c.wireguard_dll = exe_dir() + L"\\wireguard.dll";
-    for (const std::wstring* p : {&c.tunnel_dll, &c.wireguard_dll}) {
-        if (GetFileAttributesW(p->c_str()) == INVALID_FILE_ATTRIBUTES)
-            throw std::runtime_error("bundled WireGuard component missing: " + narrow(*p) +
+    c.tunnel_dll = exe_dir() + "\\tunnel.dll";
+    c.wireguard_dll = exe_dir() + "\\wireguard.dll";
+    for (const std::string* p : {&c.tunnel_dll, &c.wireguard_dll}) {
+        if (GetFileAttributesA(p->c_str()) == INVALID_FILE_ATTRIBUTES)
+            throw std::runtime_error("bundled WireGuard component missing: " + *p +
                                      "\n  run tools/fetch_deps.ps1 (pins WireGuardNT 1.1 + wireguard-windows v0.6.1) and rebuild");
     }
-    if (GetFileAttributesW(service_host_path().c_str()) == INVALID_FILE_ATTRIBUTES)
-        throw std::runtime_error("the tunnel service host is missing: " + narrow(service_host_path()) +
+    if (GetFileAttributesA(service_host_path().c_str()) == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("the tunnel service host is missing: " + service_host_path() +
                                  "\n  scshr-tunnel.exe must sit next to scshr.exe (it is part of the build and the package)");
     return c;
 }
@@ -295,7 +279,7 @@ KeyPair generate_keypair(const Components& c) {
     // tunnel.dll is a Go DLL: its runtime spawns threads that outlive any exported call, so the
     // module is loaded once and deliberately never unloaded. FreeLibrary here unmaps code those
     // threads are still executing, which faults at an unpredictable point later in the process.
-    static HMODULE lib = LoadLibraryW(c.tunnel_dll.c_str());
+    static HMODULE lib = LoadLibraryA(c.tunnel_dll.c_str());
     if (!lib) fail("loading tunnel.dll failed");
     using GenFn = void(__cdecl*)(BYTE*, BYTE*);
     auto gen = reinterpret_cast<GenFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardGenerateKeypair")));
@@ -375,13 +359,13 @@ std::optional<std::string> read_conf() { return read_file(paths().conf); }
 
 void restore_conf(const std::optional<std::string>& previous) {
     if (previous) write_secure_file(paths().conf, *previous);
-    else DeleteFileW(paths().conf.c_str());
+    else DeleteFileA(paths().conf.c_str());
 }
 
 ServiceState service_state() {
-    ScHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    ScHandle scm(OpenSCManagerA(nullptr, nullptr, SC_MANAGER_CONNECT));
     if (!scm) return ServiceState::Absent;
-    ScHandle svc(OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS));
+    ScHandle svc(OpenServiceA(scm, kServiceName, SERVICE_QUERY_STATUS));
     if (!svc) return ServiceState::Absent;
     SERVICE_STATUS st{};
     if (!QueryServiceStatus(svc, &st)) return ServiceState::Other;
@@ -394,39 +378,39 @@ ServiceState service_state() {
 }
 
 bool install_service() {
-    ScHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT));
+    ScHandle scm(OpenSCManagerA(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT));
     if (!scm) fail("opening the service manager failed");
-    const std::wstring cmd = service_command();
+    const std::string cmd = service_command();
     // SERVICE_SID_TYPE_UNRESTRICTED is mandatory for the embeddable tunnel service.
     SERVICE_SID_INFO sid{SERVICE_SID_TYPE_UNRESTRICTED};
 
-    ScHandle existing(OpenServiceW(scm, kServiceName, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG));
+    ScHandle existing(OpenServiceA(scm, kServiceName, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG));
     if (existing) {
         // A different command line (an older install ran the service as scshr.exe, or the folder
         // moved) only takes effect on the next start: tell the caller so it restarts the service.
         const bool binary_changed = installed_service_command() != cmd;
-        if (!ChangeServiceConfigW(existing, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                                  cmd.c_str(), nullptr, nullptr, L"Nsi\0TcpIp\0\0", nullptr, nullptr, kServiceDisplay))
+        if (!ChangeServiceConfigA(existing, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                                  cmd.c_str(), nullptr, nullptr, "Nsi\0TcpIp\0\0", nullptr, nullptr, kServiceDisplay))
             fail("reconfiguring the scshr tunnel service failed");
-        if (!ChangeServiceConfig2W(existing, SERVICE_CONFIG_SERVICE_SID_INFO, &sid))
+        if (!ChangeServiceConfig2A(existing, SERVICE_CONFIG_SERVICE_SID_INFO, &sid))
             fail("setting the service SID type failed");
         return binary_changed;
     }
-    ScHandle svc(CreateServiceW(scm, kServiceName, kServiceDisplay, SERVICE_CHANGE_CONFIG | SERVICE_START,
+    ScHandle svc(CreateServiceA(scm, kServiceName, kServiceDisplay, SERVICE_CHANGE_CONFIG | SERVICE_START,
                                 SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                                cmd.c_str(), nullptr, nullptr, L"Nsi\0TcpIp\0\0", nullptr, nullptr));
+                                cmd.c_str(), nullptr, nullptr, "Nsi\0TcpIp\0\0", nullptr, nullptr));
     if (!svc) fail("creating the scshr tunnel service failed");
-    if (!ChangeServiceConfig2W(svc, SERVICE_CONFIG_SERVICE_SID_INFO, &sid))
+    if (!ChangeServiceConfig2A(svc, SERVICE_CONFIG_SERVICE_SID_INFO, &sid))
         fail("setting the service SID type failed");
     return true;
 }
 
 void start_service() {
-    ScHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    ScHandle scm(OpenSCManagerA(nullptr, nullptr, SC_MANAGER_CONNECT));
     if (!scm) fail("opening the service manager failed");
-    ScHandle svc(OpenServiceW(scm, kServiceName, SERVICE_START | SERVICE_QUERY_STATUS));
+    ScHandle svc(OpenServiceA(scm, kServiceName, SERVICE_START | SERVICE_QUERY_STATUS));
     if (!svc) fail("opening the scshr tunnel service failed");
-    if (!StartServiceW(svc, 0, nullptr)) {
+    if (!StartServiceA(svc, 0, nullptr)) {
         const DWORD err = GetLastError();
         if (err != ERROR_SERVICE_ALREADY_RUNNING) fail("starting the scshr tunnel service failed", err);
     }
@@ -439,9 +423,9 @@ void start_service() {
 }
 
 void stop_service() {
-    ScHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    ScHandle scm(OpenSCManagerA(nullptr, nullptr, SC_MANAGER_CONNECT));
     if (!scm) return;
-    ScHandle svc(OpenServiceW(scm, kServiceName, SERVICE_STOP | SERVICE_QUERY_STATUS));
+    ScHandle svc(OpenServiceA(scm, kServiceName, SERVICE_STOP | SERVICE_QUERY_STATUS));
     if (!svc) return;
     SERVICE_STATUS st{};
     ControlService(svc, SERVICE_CONTROL_STOP, &st);
@@ -452,9 +436,9 @@ void stop_service() {
 }
 
 void delete_service() {
-    ScHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+    ScHandle scm(OpenSCManagerA(nullptr, nullptr, SC_MANAGER_CONNECT));
     if (!scm) return;
-    ScHandle svc(OpenServiceW(scm, kServiceName, DELETE));
+    ScHandle svc(OpenServiceA(scm, kServiceName, DELETE));
     if (svc) DeleteService(svc);
 }
 
@@ -462,7 +446,7 @@ bool query_status(TunnelStatus& out, std::string& error) {
     // WireGuardNT has no userspace-API pipe: tunnel.dll drives the kernel driver directly, so peer
     // and handshake state is read from wireguard.dll's adapter API. The DLL stays loaded for the
     // process lifetime (same reason as tunnel.dll).
-    static HMODULE lib = LoadLibraryW((exe_dir() + L"\\wireguard.dll").c_str());
+    static HMODULE lib = LoadLibraryA((exe_dir() + "\\wireguard.dll").c_str());
     if (!lib) { error = "wireguard.dll could not be loaded"; return false; }
     using OpenFn = WIREGUARD_ADAPTER_HANDLE(WINAPI*)(LPCWSTR);
     using CloseFn = VOID(WINAPI*)(WIREGUARD_ADAPTER_HANDLE);
@@ -472,7 +456,7 @@ bool query_status(TunnelStatus& out, std::string& error) {
     static auto get_config = reinterpret_cast<GetFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardGetConfiguration")));
     if (!open_adapter || !close_adapter || !get_config) { error = "wireguard.dll is missing the adapter API"; return false; }
 
-    WIREGUARD_ADAPTER_HANDLE adapter = open_adapter(widen(kTunnelName).c_str());
+    WIREGUARD_ADAPTER_HANDLE adapter = open_adapter(to_utf16(kTunnelName).c_str());
     if (!adapter) {
         const DWORD err = GetLastError();
         error = err == ERROR_FILE_NOT_FOUND ? "tunnel is not running" :
@@ -615,30 +599,30 @@ RouteAudit audit_routes(const std::string& peer_ip) {
     return a;
 }
 
-int run_tunnel_service(const wchar_t* conf_path) {
+int run_tunnel_service(const std::string& conf_path) {
     // Runs inside the service process: hand the configuration straight to upstream's tunnel.dll.
-    const std::wstring dll = exe_dir() + L"\\tunnel.dll";
-    HMODULE lib = LoadLibraryW(dll.c_str());
+    const std::string dll = exe_dir() + "\\tunnel.dll";
+    HMODULE lib = LoadLibraryA(dll.c_str());
     if (!lib) return int(GetLastError());
     using SvcFn = BOOL(__cdecl*)(LPCWSTR);
     auto svc = reinterpret_cast<SvcFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardTunnelService")));
     if (!svc) return int(ERROR_PROC_NOT_FOUND);
-    return svc(conf_path) ? 0 : 1;
+    return svc(to_utf16(conf_path).c_str()) ? 0 : 1;
 }
 
 void uninstall(bool reset_identity, std::vector<std::string>& removed) {
     if (service_state() != ServiceState::Absent) {
         stop_service();
         delete_service();
-        removed.push_back("service " + narrow(kServiceName));
+        removed.push_back("service " + std::string(kServiceName));
     }
     const Paths p = paths();
-    std::vector<std::wstring> files{p.conf, p.state};
+    std::vector<std::string> files{p.conf, p.state};
     if (reset_identity) { files.push_back(p.identity); files.push_back(p.pubkey); }
-    for (const std::wstring& f : files) {
-        if (DeleteFileW(f.c_str())) removed.push_back(narrow(f));
+    for (const std::string& f : files) {
+        if (DeleteFileA(f.c_str())) removed.push_back(f);
     }
-    RemoveDirectoryW(p.dir.c_str());   // only succeeds if nothing of ours is left
+    RemoveDirectoryA(p.dir.c_str());   // only succeeds if nothing of ours is left
 }
 
 }  // namespace scshr::tunnel

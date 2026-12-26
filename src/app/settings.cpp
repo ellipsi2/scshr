@@ -1,5 +1,6 @@
 #include "app/settings.h"
 
+#include "common/utf8.h"
 #include "tunnel/win_tunnel.h"
 
 #include <windows.h>
@@ -11,9 +12,6 @@
 
 namespace scshr::app {
 namespace {
-
-using tunnel::narrow;
-using tunnel::widen;
 
 std::string trim_ws(const std::string& s) {
     size_t a = 0, b = s.size();
@@ -88,7 +86,7 @@ Settings parse_settings(const std::string& text) {
     return parse_into(text, n);
 }
 
-std::wstring settings_path() { return tunnel::paths().dir + L"\\settings"; }
+std::string settings_path() { return tunnel::paths().dir + "\\settings"; }
 
 std::optional<Settings> load_settings() {
     const auto text = tunnel::read_file(settings_path());
@@ -104,31 +102,30 @@ void save_settings(const Settings& s) {
     tunnel::write_secure_file(settings_path(), serialize_settings(s));
 }
 
-void delete_settings() { DeleteFileW(settings_path().c_str()); }
+void delete_settings() { DeleteFileA(settings_path().c_str()); }
 
 // ── Credential Manager ────────────────────────────────────────────────────────────────────
 // The secret is stored as a UTF-16 blob (the spelling every Windows credential UI expects) under
 // CRED_TYPE_GENERIC. CRED_PERSIST_LOCAL_MACHINE keeps it out of a roaming profile.
 
 bool credential_store(const std::string& target, const std::string& user, const std::string& secret) {
-    const std::wstring wtarget = widen(target), wuser = widen(user), wsecret = widen(secret);
-    CREDENTIALW c = {};
+    const Utf16 blob = to_utf16(secret);
+    CREDENTIALA c = {};
     c.Type = CRED_TYPE_GENERIC;
-    c.TargetName = const_cast<LPWSTR>(wtarget.c_str());
-    c.CredentialBlobSize = DWORD(wsecret.size() * sizeof(wchar_t));
-    c.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<wchar_t*>(wsecret.c_str()));
+    c.TargetName = const_cast<LPSTR>(target.c_str());
+    c.CredentialBlobSize = DWORD(blob.size() * sizeof(WCHAR));
+    c.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<WCHAR*>(blob.c_str()));
     c.Persist = CRED_PERSIST_LOCAL_MACHINE;
-    if (!wuser.empty()) c.UserName = const_cast<LPWSTR>(wuser.c_str());
-    return CredWriteW(&c, 0) != FALSE;
+    if (!user.empty()) c.UserName = const_cast<LPSTR>(user.c_str());
+    return CredWriteA(&c, 0) != FALSE;
 }
 
 std::optional<std::string> credential_load(const std::string& target) {
-    PCREDENTIALW c = nullptr;
-    if (!CredReadW(widen(target).c_str(), CRED_TYPE_GENERIC, 0, &c)) return std::nullopt;
+    PCREDENTIALA c = nullptr;
+    if (!CredReadA(target.c_str(), CRED_TYPE_GENERIC, 0, &c)) return std::nullopt;
     std::optional<std::string> out;
-    if (c->CredentialBlob && c->CredentialBlobSize >= sizeof(wchar_t))
-        out = narrow(std::wstring(reinterpret_cast<const wchar_t*>(c->CredentialBlob),
-                                  c->CredentialBlobSize / sizeof(wchar_t)));
+    if (c->CredentialBlob && c->CredentialBlobSize >= sizeof(WCHAR))
+        out = from_utf16(reinterpret_cast<const WCHAR*>(c->CredentialBlob), int(c->CredentialBlobSize / sizeof(WCHAR)));
     else
         out = std::string();
     SecureZeroMemory(c->CredentialBlob, c->CredentialBlobSize);
@@ -137,7 +134,7 @@ std::optional<std::string> credential_load(const std::string& target) {
 }
 
 void credential_delete(const std::string& target) {
-    CredDeleteW(widen(target).c_str(), CRED_TYPE_GENERIC, 0);
+    CredDeleteA(target.c_str(), CRED_TYPE_GENERIC, 0);
 }
 
 }  // namespace scshr::app

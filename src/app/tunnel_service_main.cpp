@@ -6,21 +6,24 @@
 // tunnel.dll from its own directory and hands it the configuration; everything else stays in scshr.exe.
 //
 //   scshr-tunnel.exe /wireguard-service "<path to scshr.conf>"
+#include "common/utf8.h"
+
 #include <windows.h>
 
 #include <string>
 
-int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 || std::wstring(argv[1]) != L"/wireguard-service") return 2;
-    std::wstring dir(MAX_PATH, L'\0');
-    const DWORD n = GetModuleFileNameW(nullptr, dir.data(), DWORD(dir.size()));
+// argv is UTF-8: the process runs with the UTF-8 active code page (its manifest).
+int main(int argc, char** argv) {
+    if (argc != 3 || std::string(argv[1]) != "/wireguard-service") return 2;
+    std::string dir(MAX_PATH, '\0');
+    const DWORD n = GetModuleFileNameA(nullptr, dir.data(), DWORD(dir.size()));
     if (n == 0 || n >= dir.size()) return int(GetLastError());
     dir.resize(n);
-    dir.resize(dir.find_last_of(L"\\/") + 1);
-    HMODULE lib = LoadLibraryW((dir + L"tunnel.dll").c_str());
+    dir.resize(dir.find_last_of("\\/") + 1);
+    HMODULE lib = LoadLibraryA((dir + "tunnel.dll").c_str());
     if (!lib) return int(GetLastError());
     using SvcFn = BOOL(__cdecl*)(LPCWSTR);
     auto svc = reinterpret_cast<SvcFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardTunnelService")));
     if (!svc) return int(ERROR_PROC_NOT_FOUND);
-    return svc(argv[2]) ? 0 : 1;
+    return svc(scshr::to_utf16(argv[2]).c_str()) ? 0 : 1;
 }

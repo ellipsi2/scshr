@@ -92,22 +92,20 @@ int cmd_init(int argc, char** argv) {
             std::fprintf(stderr, "invalid macOS pairing code: %s\n", why.c_str());
             return 2;
         }
-        wchar_t tmp_dir[MAX_PATH] = {}, tmp_file[MAX_PATH] = {};
-        GetTempPathW(MAX_PATH, tmp_dir);
-        if (!GetTempFileNameW(tmp_dir, L"scs", 0, tmp_file)) { std::fprintf(stderr, "cannot create a temporary file\n"); return 1; }
-        char narrow_tmp[MAX_PATH * 2] = {};
-        WideCharToMultiByte(CP_UTF8, 0, tmp_file, -1, narrow_tmp, sizeof narrow_tmp - 1, nullptr, nullptr);
+        char tmp_dir[MAX_PATH] = {}, tmp_file[MAX_PATH] = {};
+        GetTempPathA(MAX_PATH, tmp_dir);
+        if (!GetTempFileNameA(tmp_dir, "scs", 0, tmp_file)) { std::fprintf(stderr, "cannot create a temporary file\n"); return 1; }
         std::vector<char*> child;
         std::string a0 = argv[0], a1 = "init", a2 = "--server-code", a4 = "--init-output";
-        child = {a0.data(), a1.data(), a2.data(), server_code.data(), a4.data(), narrow_tmp};
+        child = {a0.data(), a1.data(), a2.data(), server_code.data(), a4.data(), tmp_file};
         const int rc = relaunch_elevated(int(child.size()), child.data());
-        if (FILE* f = _wfopen(tmp_file, L"rb")) {
+        if (FILE* f = std::fopen(tmp_file, "rb")) {
             char buf[1024];
             size_t n = 0;
             while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) std::fwrite(buf, 1, n, stdout);
             std::fclose(f);
         }
-        DeleteFileW(tmp_file);
+        DeleteFileA(tmp_file);
         return rc;
     }
 

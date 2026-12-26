@@ -20,6 +20,7 @@
 #include "app/setup.h"
 #include "app/ssh_client.h"
 #include "app/viewer.h"
+#include "common/utf8.h"
 
 #include <commctrl.h>
 #include <objbase.h>
@@ -30,6 +31,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -42,8 +44,8 @@ namespace {
 
 HINSTANCE g_instance = nullptr;
 
-constexpr UINT WM_SETUP_STEP = WM_APP + 1;   // wParam = MAKEWPARAM(step, total), lParam = new std::wstring*
-constexpr UINT WM_SETUP_LOG  = WM_APP + 2;   // lParam = new std::wstring*
+constexpr UINT WM_SETUP_STEP = WM_APP + 1;   // wParam = MAKEWPARAM(step, total), lParam = new std::string*
+constexpr UINT WM_SETUP_LOG  = WM_APP + 2;   // lParam = new std::string*
 constexpr UINT WM_SETUP_DONE = WM_APP + 3;
 constexpr UINT WM_LINK_DONE  = WM_APP + 4;
 constexpr UINT WM_UNPAIR_DONE = WM_APP + 5;
@@ -62,30 +64,14 @@ const COLORREF kAmber = RGB(157, 93, 0);
 const COLORREF kRed = RGB(176, 32, 32);
 const COLORREF kAccent = RGB(0, 103, 192);
 
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
-    std::wstring w(size_t(n > 0 ? n : 0), L'\0');
-    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), w.data(), n);
+std::string dlg_text(HWND dlg, int id) {
+    const int n = GetWindowTextLengthA(GetDlgItem(dlg, id));
+    std::string w(size_t(n) + 1, '\0');
+    GetDlgItemTextA(dlg, id, w.data(), n + 1);
+    w.resize(size_t(n));
     return w;
 }
-std::string narrow(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string s(size_t(n > 0 ? n : 0), '\0');
-    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-std::string dlg_text(HWND dlg, int id) {
-    const int n = GetWindowTextLengthW(GetDlgItem(dlg, id));
-    std::wstring w(size_t(n) + 1, L'\0');
-    GetDlgItemTextW(dlg, id, w.data(), n + 1);
-    w.resize(size_t(n));
-    return narrow(w);
-}
-void set_text(HWND dlg, int id, const std::wstring& s) { SetDlgItemTextW(dlg, id, s.c_str()); }
-void set_text(HWND dlg, int id, const std::string& s) { set_text(dlg, id, widen(s)); }
+void set_text(HWND dlg, int id, const std::string& s) { SetDlgItemTextA(dlg, id, s.c_str()); }
 bool checked(HWND dlg, int id) { return IsDlgButtonChecked(dlg, id) == BST_CHECKED; }
 void check(HWND dlg, int id, bool on) { CheckDlgButton(dlg, id, on ? BST_CHECKED : BST_UNCHECKED); }
 
@@ -107,19 +93,19 @@ RECT dlu_rect(HWND dlg, int x, int y, int w, int h) {
     return r;
 }
 
-void append_log(HWND dlg, const std::wstring& line) {
+void append_log(HWND dlg, const std::string& line) {
     HWND e = GetDlgItem(dlg, IDC_SETUP_LOG);
-    const int len = GetWindowTextLengthW(e);
-    SendMessageW(e, EM_SETSEL, WPARAM(len), LPARAM(len));
-    const std::wstring t = line + L"\r\n";
-    SendMessageW(e, EM_REPLACESEL, FALSE, LPARAM(t.c_str()));
-    SendMessageW(e, EM_SCROLLCARET, 0, 0);
+    const int len = GetWindowTextLengthA(e);
+    SendMessageA(e, EM_SETSEL, WPARAM(len), LPARAM(len));
+    const std::string t = line + "\r\n";
+    SendMessageA(e, EM_REPLACESEL, FALSE, LPARAM(t.c_str()));
+    SendMessageA(e, EM_SCROLLCARET, 0, 0);
 }
 
 void apply_icon(HWND dlg) {
-    if (HICON big = LoadIconW(g_instance, MAKEINTRESOURCEW(IDI_APP))) {
-        SendMessageW(dlg, WM_SETICON, ICON_BIG, LPARAM(big));
-        SendMessageW(dlg, WM_SETICON, ICON_SMALL, LPARAM(big));
+    if (HICON big = LoadIconA(g_instance, MAKEINTRESOURCEA(IDI_APP))) {
+        SendMessageA(dlg, WM_SETICON, ICON_BIG, LPARAM(big));
+        SendMessageA(dlg, WM_SETICON, ICON_SMALL, LPARAM(big));
     }
 }
 
@@ -128,16 +114,16 @@ struct DialogFonts {
     HFONT title = nullptr, bold = nullptr;
     void make(HWND dlg, double title_scale) {
         release();
-        HFONT base = HFONT(SendMessageW(dlg, WM_GETFONT, 0, 0));
-        LOGFONTW lf{};
-        if (!base || !GetObjectW(base, sizeof lf, &lf)) return;
-        LOGFONTW t = lf;
+        HFONT base = HFONT(SendMessageA(dlg, WM_GETFONT, 0, 0));
+        LOGFONTA lf{};
+        if (!base || !GetObjectA(base, sizeof lf, &lf)) return;
+        LOGFONTA t = lf;
         t.lfHeight = LONG(std::lround(double(lf.lfHeight) * title_scale));
         t.lfWeight = FW_SEMIBOLD;
-        title = CreateFontIndirectW(&t);
-        LOGFONTW b = lf;
+        title = CreateFontIndirectA(&t);
+        LOGFONTA b = lf;
         b.lfWeight = FW_SEMIBOLD;
-        bold = CreateFontIndirectW(&b);
+        bold = CreateFontIndirectA(&b);
     }
     void release() {
         if (title) DeleteObject(title);
@@ -146,7 +132,7 @@ struct DialogFonts {
     }
     ~DialogFonts() { release(); }
 };
-void set_font(HWND dlg, int id, HFONT f) { if (f) SendMessageW(GetDlgItem(dlg, id), WM_SETFONT, WPARAM(f), TRUE); }
+void set_font(HWND dlg, int id, HFONT f) { if (f) SendMessageA(GetDlgItem(dlg, id), WM_SETFONT, WPARAM(f), TRUE); }
 
 std::string trim_copy(const std::string& s) {
     const size_t a = s.find_first_not_of(" \t\r\n");
@@ -158,44 +144,44 @@ std::string mac_label_of(const Settings& s) { return s.mac_label.empty() ? s.ssh
 std::string screen_user_of(const Settings& s) { return s.screen_user.empty() ? s.ssh_user : s.screen_user; }
 
 // ── desktop shortcut (`scshr --connect`) ──────────────────────────────────
-std::wstring exe_path() {
-    std::wstring p(32768, L'\0');
-    const DWORD n = GetModuleFileNameW(nullptr, p.data(), DWORD(p.size()));
+std::string exe_path() {
+    std::string p(32768, '\0');
+    const DWORD n = GetModuleFileNameA(nullptr, p.data(), DWORD(p.size()));
     p.resize(n);
     return p;
 }
 
 // Creates "<Desktop>\<label>.lnk". Returns the path, or "" (with `error` set) when it could not be made.
-std::wstring make_desktop_shortcut(const std::string& label, std::string& error) {
+std::string make_desktop_shortcut(const std::string& label, std::string& error) {
     PWSTR desk = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desk))) { error = "the desktop folder was not found"; return {}; }
-    const std::wstring desktop = desk;
+    const std::string desktop = from_utf16(desk);
     CoTaskMemFree(desk);
-    std::wstring name = widen(label);
-    for (wchar_t& c : name) if (wcschr(L"\\/:*?\"<>|", c) || c < 32) c = L'-';
-    while (!name.empty() && (name.back() == L'.' || name.back() == L' ')) name.pop_back();
-    if (name.empty()) name = L"Mac";
-    const std::wstring path = desktop + L"\\" + name + L".lnk";
+    std::string name = label;
+    for (char& c : name) if (std::strchr("\\/:*?\"<>|", c) || static_cast<unsigned char>(c) < 32) c = '-';
+    while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
+    if (name.empty()) name = "Mac";
+    const std::string path = desktop + "\\" + name + ".lnk";
 
-    const std::wstring exe = exe_path();
-    const std::wstring dir = exe.substr(0, exe.find_last_of(L'\\'));
-    IShellLinkW* link = nullptr;
+    const std::string exe = exe_path();
+    const std::string dir = exe.substr(0, exe.find_last_of('\\'));
+    IShellLinkA* link = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) { error = "Windows would not create a shortcut"; return {}; }
     link->SetPath(exe.c_str());
-    link->SetArguments(L"--connect");
+    link->SetArguments("--connect");
     link->SetWorkingDirectory(dir.c_str());
     link->SetIconLocation(exe.c_str(), 0);
-    link->SetDescription((L"Open " + widen(label) + L" with scshr").c_str());
+    link->SetDescription(("Open " + label + " with scshr").c_str());
     IPersistFile* file = nullptr;
     HRESULT hr = link->QueryInterface(IID_PPV_ARGS(&file));
-    if (SUCCEEDED(hr)) { hr = file->Save(path.c_str(), TRUE); file->Release(); }
+    if (SUCCEEDED(hr)) { hr = file->Save(to_utf16(path).c_str(), TRUE); file->Release(); }
     link->Release();
     if (FAILED(hr)) { error = "the shortcut could not be saved on the desktop"; return {}; }
     return path;
 }
 
 bool shortcut_exists(const Settings& s) {
-    return !s.desktop_shortcut.empty() && GetFileAttributesW(widen(s.desktop_shortcut).c_str()) != INVALID_FILE_ATTRIBUTES;
+    return !s.desktop_shortcut.empty() && GetFileAttributesA(s.desktop_shortcut.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
 // ── a session from the launcher ──────────────────────────────────────────
@@ -217,7 +203,7 @@ ViewerExit run_session(HWND owner, const Settings& s, const std::string& user, c
     if (owner) ShowWindow(owner, SW_HIDE);
     const ViewerResult r = run_viewer(o);
     if (r.exit == ViewerExit::ConnectFailed || r.exit == ViewerExit::Error)
-        gui_message(L"scshr", r.error.empty() ? std::wstring(L"The session could not be started.") : widen(r.error), true);
+        gui_message("scshr", r.error.empty() ? std::string("The session could not be started.") : r.error, true);
     if (owner) {
         ShowWindow(owner, SW_SHOW);
         SetForegroundWindow(owner);
@@ -229,29 +215,29 @@ ViewerExit run_session(HWND owner, const Settings& s, const std::string& user, c
 struct OptionsCtx { Settings* settings; };
 
 INT_PTR CALLBACK options_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* ctx = reinterpret_cast<OptionsCtx*>(GetWindowLongPtrW(dlg, DWLP_USER));
+    auto* ctx = reinterpret_cast<OptionsCtx*>(GetWindowLongPtrA(dlg, DWLP_USER));
     switch (msg) {
     case WM_INITDIALOG: {
-        SetWindowLongPtrW(dlg, DWLP_USER, LONG_PTR(lp));
+        SetWindowLongPtrA(dlg, DWLP_USER, LONG_PTR(lp));
         ctx = reinterpret_cast<OptionsCtx*>(lp);
         apply_icon(dlg);
         CheckDlgButton(dlg, IDC_OPT_AUDIO, ctx->settings->audio ? BST_CHECKED : BST_UNCHECKED);
         CheckRadioButton(dlg, IDC_OPT_SEPARATE, IDC_OPT_SHARED, ctx->settings->separate_session ? IDC_OPT_SEPARATE : IDC_OPT_SHARED);
         HWND cb = GetDlgItem(dlg, IDC_OPT_DISPLAY);
-        SendMessageW(cb, CB_ADDSTRING, 0, LPARAM(L"All monitors, one window each"));
-        SendMessageW(cb, CB_ADDSTRING, 0, LPARAM(L"Everything in one window"));
-        for (int i = 1; i <= 4; ++i) SendMessageW(cb, CB_ADDSTRING, 0, LPARAM((L"Monitor " + std::to_wstring(i)).c_str()));
+        SendMessageA(cb, CB_ADDSTRING, 0, LPARAM("All monitors, one window each"));
+        SendMessageA(cb, CB_ADDSTRING, 0, LPARAM("Everything in one window"));
+        for (int i = 1; i <= 4; ++i) SendMessageA(cb, CB_ADDSTRING, 0, LPARAM(("Monitor " + std::to_string(i)).c_str()));
         int sel = 0;
         if (ctx->settings->display == "combined") sel = 1;
         else if (ctx->settings->display != "all") sel = std::min(5, std::max(1, atoi(ctx->settings->display.c_str()) + 1));
-        SendMessageW(cb, CB_SETCURSEL, WPARAM(sel), 0);
+        SendMessageA(cb, CB_SETCURSEL, WPARAM(sel), 0);
         return TRUE;
     }
     case WM_COMMAND:
         if (LOWORD(wp) == IDOK) {
             ctx->settings->audio = IsDlgButtonChecked(dlg, IDC_OPT_AUDIO) == BST_CHECKED;
             ctx->settings->separate_session = IsDlgButtonChecked(dlg, IDC_OPT_SEPARATE) == BST_CHECKED;
-            const int sel = int(SendDlgItemMessageW(dlg, IDC_OPT_DISPLAY, CB_GETCURSEL, 0, 0));
+            const int sel = int(SendDlgItemMessageA(dlg, IDC_OPT_DISPLAY, CB_GETCURSEL, 0, 0));
             ctx->settings->display = sel <= 0 ? "all" : sel == 1 ? "combined" : std::to_string(sel - 1);
             EndDialog(dlg, IDOK);
             return TRUE;
@@ -264,13 +250,13 @@ INT_PTR CALLBACK options_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // ── password prompt ───────────────────────────────────────────────────────
-struct PasswordCtx { std::wstring prompt; std::string password; };
+struct PasswordCtx { std::string prompt; std::string password; };
 
 INT_PTR CALLBACK password_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* ctx = reinterpret_cast<PasswordCtx*>(GetWindowLongPtrW(dlg, DWLP_USER));
+    auto* ctx = reinterpret_cast<PasswordCtx*>(GetWindowLongPtrA(dlg, DWLP_USER));
     switch (msg) {
     case WM_INITDIALOG:
-        SetWindowLongPtrW(dlg, DWLP_USER, LONG_PTR(lp));
+        SetWindowLongPtrA(dlg, DWLP_USER, LONG_PTR(lp));
         ctx = reinterpret_cast<PasswordCtx*>(lp);
         apply_icon(dlg);
         set_text(dlg, IDC_PWD_TEXT, ctx->prompt);
@@ -324,40 +310,40 @@ const int kStatusControls[] = {IDC_SETUP_STATUS, IDC_SETUP_PROGRESS, IDC_SETUP_D
                                IDC_SETUP_OPENING, IDC_SETUP_LOG};
 
 int setup_selected(HWND dlg, const SetupCtx& ctx) {
-    const int i = int(SendDlgItemMessageW(dlg, IDC_SETUP_LIST, LB_GETCURSEL, 0, 0));
+    const int i = int(SendDlgItemMessageA(dlg, IDC_SETUP_LIST, LB_GETCURSEL, 0, 0));
     return i >= 0 && i < int(ctx.macs.size()) ? i : -1;
 }
 
-std::wstring setup_empty_text(const SetupCtx& ctx) {
+std::string setup_empty_text(const SetupCtx& ctx) {
     if (!ctx.browser || !ctx.browser->available())
-        return L"This PC cannot look for Macs by itself. Enter the Mac's address instead.";
-    if (ctx.searching) return L"Looking for Macs...";
-    return L"No Mac with Remote Login turned on answered.\r\nTurn it on in System Settings > General > Sharing, or enter the address.";
+        return "This PC cannot look for Macs by itself. Enter the Mac's address instead.";
+    if (ctx.searching) return "Looking for Macs...";
+    return "No Mac with Remote Login turned on answered.\r\nTurn it on in System Settings > General > Sharing, or enter the address.";
 }
 
 // Footer: the main button on the right, the other one to its left; a null text hides that button.
-void setup_buttons(HWND dlg, const wchar_t* ok_text, const wchar_t* cancel_text) {
+void setup_buttons(HWND dlg, const char* ok_text, const char* cancel_text) {
     show(dlg, {IDOK}, ok_text != nullptr);
-    if (ok_text) { SetDlgItemTextW(dlg, IDOK, ok_text); place(dlg, IDOK, 212, 276, 94, 16); }
+    if (ok_text) { SetDlgItemTextA(dlg, IDOK, ok_text); place(dlg, IDOK, 212, 276, 94, 16); }
     show(dlg, {IDCANCEL}, cancel_text != nullptr);
     if (cancel_text) {
-        SetDlgItemTextW(dlg, IDCANCEL, cancel_text);
+        SetDlgItemTextA(dlg, IDCANCEL, cancel_text);
         if (ok_text) place(dlg, IDCANCEL, 116, 276, 90, 16);
         else place(dlg, IDCANCEL, 212, 276, 94, 16);
     }
     // Enter presses whichever button is showing on the right.
-    SendMessageW(dlg, DM_SETDEFID, ok_text ? IDOK : IDCANCEL, 0);
+    SendMessageA(dlg, DM_SETDEFID, ok_text ? IDOK : IDCANCEL, 0);
 }
 
 void setup_layout(HWND dlg, SetupCtx& ctx) {
     for (int id : kFindControls) ShowWindow(GetDlgItem(dlg, id), SW_HIDE);
     for (int id : kStatusControls) ShowWindow(GetDlgItem(dlg, id), SW_HIDE);
-    SetDlgItemTextW(dlg, IDC_SETUP_DETAILS_LINK, ctx.details ? L"<a>Hide details</a>" : L"<a>Show details</a>");
-    const std::wstring label = widen(ctx.label);
+    SetDlgItemTextA(dlg, IDC_SETUP_DETAILS_LINK, ctx.details ? "<a>Hide details</a>" : "<a>Show details</a>");
+    const std::string label = ctx.label;
 
     switch (ctx.page) {
     case SetupPage::Find: {
-        set_text(dlg, IDC_SETUP_TITLE, std::wstring(L"Choose your Mac"));
+        set_text(dlg, IDC_SETUP_TITLE, std::string("Choose your Mac"));
         const bool have_list = !ctx.macs.empty();
         show(dlg, {IDC_SETUP_SUBTITLE, IDC_SETUP_USER_LBL, IDC_SETUP_USER, IDC_SETUP_PASS_LBL, IDC_SETUP_PASS,
                    IDC_SETUP_REUSE, IDC_SETUP_FOOT, IDC_SETUP_ADVANCED}, true);
@@ -370,24 +356,24 @@ void setup_layout(HWND dlg, SetupCtx& ctx) {
         place(dlg, IDC_SETUP_HOST, 14, 134, 292, 14);
         show(dlg, {IDC_SETUP_SSH_PORT_LBL, IDC_SETUP_SSH_PORT, IDC_SETUP_PORT_LBL, IDC_SETUP_PORT,
                    IDC_SETUP_ENDPOINT_LBL, IDC_SETUP_ENDPOINT}, ctx.advanced);
-        SetDlgItemTextW(dlg, IDC_SETUP_ADVANCED, ctx.advanced ? L"<a>Hide advanced</a>" : L"<a>Advanced</a>");
+        SetDlgItemTextA(dlg, IDC_SETUP_ADVANCED, ctx.advanced ? "<a>Hide advanced</a>" : "<a>Advanced</a>");
         const int sel = setup_selected(dlg, ctx);
-        const std::wstring who = sel >= 0 ? widen(ctx.macs[size_t(sel)].name) : std::wstring(L"the Mac");
-        set_text(dlg, IDC_SETUP_USER_LBL, L"Your account on " + who);
-        setup_buttons(dlg, L"Set up and connect", nullptr);
+        const std::string who = sel >= 0 ? ctx.macs[size_t(sel)].name : std::string("the Mac");
+        set_text(dlg, IDC_SETUP_USER_LBL, "Your account on " + who);
+        setup_buttons(dlg, "Set up and connect", nullptr);
         break;
     }
     case SetupPage::Running:
-        set_text(dlg, IDC_SETUP_TITLE, L"Setting up " + label);
+        set_text(dlg, IDC_SETUP_TITLE, "Setting up " + label);
         place(dlg, IDC_SETUP_STATUS, 14, 30, 292, 10);
         place(dlg, IDC_SETUP_DETAILS_LINK, 14, 62, 120, 10);
         place(dlg, IDC_SETUP_LOG, 14, 78, 292, 180);
         show(dlg, {IDC_SETUP_STATUS, IDC_SETUP_PROGRESS, IDC_SETUP_DETAILS_LINK}, true);
         show(dlg, {IDC_SETUP_LOG}, ctx.details);
-        setup_buttons(dlg, nullptr, L"Cancel");
+        setup_buttons(dlg, nullptr, "Cancel");
         break;
     case SetupPage::Done: {
-        set_text(dlg, IDC_SETUP_TITLE, label + L" is set up");
+        set_text(dlg, IDC_SETUP_TITLE, label + " is set up");
         int y = 30;
         place(dlg, IDC_SETUP_STATUS, 14, y, 292, 10);
         y += 12;
@@ -410,8 +396,8 @@ void setup_layout(HWND dlg, SetupCtx& ctx) {
                    IDC_SETUP_AUTOCONNECT, IDC_SETUP_OPENING}, true);
         show(dlg, {IDC_SETUP_WARN}, warn);
         show(dlg, {IDC_SETUP_LOG}, ctx.details);
-        if (ctx.reuse) setup_buttons(dlg, L"Connect now", L"Don't connect now");
-        else setup_buttons(dlg, L"Continue", nullptr);
+        if (ctx.reuse) setup_buttons(dlg, "Connect now", "Don't connect now");
+        else setup_buttons(dlg, "Continue", nullptr);
         break;
     }
     case SetupPage::Failed:
@@ -419,7 +405,7 @@ void setup_layout(HWND dlg, SetupCtx& ctx) {
         place(dlg, IDC_SETUP_STATUS, 14, 30, 292, 42);
         place(dlg, IDC_SETUP_LOG, 14, 76, 292, 182);
         show(dlg, {IDC_SETUP_STATUS, IDC_SETUP_LOG}, true);
-        setup_buttons(dlg, L"Try again", ctx.close_is_ok ? L"Close" : L"Cancel");
+        setup_buttons(dlg, "Try again", ctx.close_is_ok ? "Close" : "Cancel");
         break;
     }
     InvalidateRect(dlg, nullptr, TRUE);
@@ -433,17 +419,17 @@ void setup_refresh_list(HWND dlg, SetupCtx& ctx) {
     const bool had_none = ctx.macs.empty();
     ctx.macs = std::move(macs);
     HWND list = GetDlgItem(dlg, IDC_SETUP_LIST);
-    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    SendMessageA(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageA(list, LB_RESETCONTENT, 0, 0);
     int pick = -1;
     for (size_t i = 0; i < ctx.macs.size(); ++i) {
-        SendMessageW(list, LB_ADDSTRING, 0, LPARAM(widen(ctx.macs[i].name).c_str()));
+        SendMessageA(list, LB_ADDSTRING, 0, LPARAM(ctx.macs[i].name.c_str()));
         if (!keep.empty() && _stricmp(ctx.macs[i].host.c_str(), keep.c_str()) == 0) pick = int(i);
     }
     // The first Mac that turns up is picked for the user, unless they are typing an address.
     if (pick < 0 && keep.empty() && had_none && !ctx.typed_address && !ctx.macs.empty()) pick = 0;
-    SendMessageW(list, LB_SETCURSEL, WPARAM(pick), 0);
-    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    SendMessageA(list, LB_SETCURSEL, WPARAM(pick), 0);
+    SendMessageA(list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(list, nullptr, TRUE);
     if (ctx.page == SetupPage::Find) setup_layout(dlg, ctx);
 }
@@ -475,11 +461,11 @@ void setup_start(HWND dlg, SetupCtx& ctx) {
     req.listen_port = listen ? listen : 51820;
     if (ctx.previous) req.expected_hostkey = ctx.previous->ssh_hostkey_sha256;
     if (req.ssh_host.empty()) {
-        gui_message(L"Set up scshr", L"Choose your Mac in the list, or enter its address.", true);
+        gui_message("Set up scshr", "Choose your Mac in the list, or enter its address.", true);
         return;
     }
     if (req.ssh_user.empty() || req.password.empty()) {
-        gui_message(L"Set up scshr", L"Type the name and password of an administrator account on the Mac.", true);
+        gui_message("Set up scshr", "Type the name and password of an administrator account on the Mac.", true);
         SetFocus(GetDlgItem(dlg, req.ssh_user.empty() ? IDC_SETUP_USER : IDC_SETUP_PASS));
         return;
     }
@@ -489,17 +475,17 @@ void setup_start(HWND dlg, SetupCtx& ctx) {
         std::string host;
         uint16_t typed_port = 22;
         if (!parse_ssh_host(req.ssh_host, host, typed_port)) {
-            gui_message(L"Set up scshr", L"\"" + widen(req.ssh_host) + L"\" is not a valid Mac address.", true);
+            gui_message("Set up scshr", "\"" + req.ssh_host + "\" is not a valid Mac address.", true);
             return;
         }
         const uint16_t ssh_port = dlg_port(dlg, IDC_SETUP_SSH_PORT);
         if (!ssh_port) {
-            gui_message(L"Set up scshr", L"The SSH port must be a number from 1 to 65535 (22 is the usual one).", true);
+            gui_message("Set up scshr", "The SSH port must be a number from 1 to 65535 (22 is the usual one).", true);
             return;
         }
         if (typed_port != 22 && ssh_port != 22 && typed_port != ssh_port) {
-            gui_message(L"Set up scshr", L"The Mac address says port " + std::to_wstring(typed_port) +
-                        L" but the SSH port field says " + std::to_wstring(ssh_port) + L". Use one or the other.", true);
+            gui_message("Set up scshr", "The Mac address says port " + std::to_string(typed_port) +
+                        " but the SSH port field says " + std::to_string(ssh_port) + ". Use one or the other.", true);
             return;
         }
         req.ssh_host = compose_ssh_host(host, ssh_port != 22 ? ssh_port : typed_port);
@@ -515,36 +501,36 @@ void setup_start(HWND dlg, SetupCtx& ctx) {
     ctx.running = true;
     ctx.outcome = SetupOutcome{};
     ctx.page = SetupPage::Running;
-    SetDlgItemTextW(dlg, IDC_SETUP_LOG, L"");
-    set_text(dlg, IDC_SETUP_STATUS, std::wstring(L"Connecting to the Mac..."));
+    SetDlgItemTextA(dlg, IDC_SETUP_LOG, "");
+    set_text(dlg, IDC_SETUP_STATUS, std::string("Connecting to the Mac..."));
     HWND bar = GetDlgItem(dlg, IDC_SETUP_PROGRESS);
-    SendMessageW(bar, PBM_SETRANGE32, 0, ctx.total_steps);
-    SendMessageW(bar, PBM_SETPOS, 0, 0);
+    SendMessageA(bar, PBM_SETRANGE32, 0, ctx.total_steps);
+    SendMessageA(bar, PBM_SETPOS, 0, 0);
     setup_layout(dlg, ctx);
     SetFocus(GetDlgItem(dlg, IDCANCEL));
 
     SetupProgress prog;
     prog.on_step = [dlg](int step, int total, const std::string& title) {
-        PostMessageW(dlg, WM_SETUP_STEP, MAKEWPARAM(step, total), LPARAM(new std::wstring(widen(title))));
+        PostMessageA(dlg, WM_SETUP_STEP, MAKEWPARAM(step, total), LPARAM(new std::string(title)));
     };
     prog.on_log = [dlg](const std::string& line) {
-        PostMessageW(dlg, WM_SETUP_LOG, 0, LPARAM(new std::wstring(widen(line))));
+        PostMessageA(dlg, WM_SETUP_LOG, 0, LPARAM(new std::string(line)));
     };
     prog.cancelled = [&ctx] { return ctx.cancel.load(); };
     auto keep = ctx.self;
     ctx.worker = std::thread([dlg, keep, prog] {
         keep->outcome = run_setup(keep->req, prog);
-        PostMessageW(dlg, WM_SETUP_DONE, 0, 0);   // harmless if the dialog is already gone
+        PostMessageA(dlg, WM_SETUP_DONE, 0, 0);   // harmless if the dialog is already gone
     });
 }
 
 void setup_show_opening(HWND dlg, SetupCtx& ctx) {
-    std::wstring t;
-    if (!ctx.reuse) t = L"Next, sign in to " + widen(ctx.label) + L"'s screen.";
+    std::string t;
+    if (!ctx.reuse) t = "Next, sign in to " + ctx.label + "'s screen.";
     else if (ctx.countdown > 0)
-        t = L"Opening " + widen(ctx.label) + L"'s screen as " + widen(ctx.req.ssh_user) + L" in " +
-            std::to_wstring(ctx.countdown) + L" s...";
-    else t = L"Choose Connect now when you are ready.";
+        t = "Opening " + ctx.label + "'s screen as " + ctx.req.ssh_user + " in " +
+            std::to_string(ctx.countdown) + " s...";
+    else t = "Choose Connect now when you are ready.";
     set_text(dlg, IDC_SETUP_OPENING, t);
 }
 
@@ -559,8 +545,8 @@ void setup_finish(HWND dlg, SetupCtx& ctx) {
     if (ctx.worker.joinable()) ctx.worker.join();
     ctx.running = false;
     const SetupOutcome& o = ctx.outcome;
-    if (!o.detail.empty()) { append_log(dlg, L""); append_log(dlg, widen(o.detail)); }
-    for (const auto& w : o.warnings) append_log(dlg, L"  \x2022 " + widen(w));
+    if (!o.detail.empty()) { append_log(dlg, ""); append_log(dlg, o.detail); }
+    for (const auto& w : o.warnings) append_log(dlg, "  \xE2\x80\xA2 " + w);
 
     if (o.ok) {
         // run_setup() has saved the pairing. Keep the setup account for connecting if the user asked to.
@@ -572,9 +558,9 @@ void setup_finish(HWND dlg, SetupCtx& ctx) {
             }
         }
         ctx.page = SetupPage::Done;
-        set_text(dlg, IDC_SETUP_STATUS, L"All " + std::to_wstring(ctx.total_steps) + L" steps done.");
-        std::wstring warn;
-        for (const auto& w : o.warnings) warn += (warn.empty() ? L"" : L"\r\n") + std::wstring(L"\x26A0 ") + widen(w);
+        set_text(dlg, IDC_SETUP_STATUS, "All " + std::to_string(ctx.total_steps) + " steps done.");
+        std::string warn;
+        for (const auto& w : o.warnings) warn += (warn.empty() ? "" : "\r\n") + std::string("\xE2\x9A\xA0 ") + w;
         set_text(dlg, IDC_SETUP_WARN, warn);
         check(dlg, IDC_SETUP_SHORTCUT, true);
         check(dlg, IDC_SETUP_AUTOCONNECT, ctx.previous && ctx.previous->auto_connect);
@@ -594,7 +580,7 @@ void setup_finish(HWND dlg, SetupCtx& ctx) {
     ctx.close_is_ok = saved && saved->paired;
     ctx.page = SetupPage::Failed;
     ctx.details = true;
-    std::wstring detail = widen(o.detail);
+    std::string detail = o.detail;
     set_text(dlg, IDC_SETUP_STATUS, detail);
     setup_layout(dlg, ctx);
     SetFocus(GetDlgItem(dlg, IDOK));
@@ -606,9 +592,9 @@ void setup_leave_done(HWND dlg, SetupCtx& ctx, bool connect) {
     if (auto s = load_settings()) {
         if (checked(dlg, IDC_SETUP_SHORTCUT)) {
             std::string why;
-            const std::wstring path = make_desktop_shortcut(ctx.label, why);
-            if (!path.empty()) s->desktop_shortcut = narrow(path);
-            else gui_message(L"Set up scshr", L"The desktop shortcut could not be made: " + widen(why) + L".", true);
+            const std::string path = make_desktop_shortcut(ctx.label, why);
+            if (!path.empty()) s->desktop_shortcut = path;
+            else gui_message("Set up scshr", "The desktop shortcut could not be made: " + why + ".", true);
         }
         s->auto_connect = ctx.reuse && checked(dlg, IDC_SETUP_AUTOCONNECT);
         try { save_settings(*s); } catch (const std::exception& e) { LOG_WARN("app", "saving settings failed: %s", e.what()); }
@@ -644,42 +630,42 @@ void setup_draw_item(HWND dlg, SetupCtx* ctx, const DRAWITEMSTRUCT& d) {
     const int mid = (r.top + r.bottom) / 2;
     RECT top{r.left + pad, r.top, r.right - pad, mid + MulDiv(1, int(dpi), 96)};
     RECT bottom{r.left + pad, mid + MulDiv(1, int(dpi), 96), r.right - pad, r.bottom};
-    HGDIOBJ old = SelectObject(dc, ctx->fonts.bold ? ctx->fonts.bold : HFONT(SendMessageW(dlg, WM_GETFONT, 0, 0)));
+    HGDIOBJ old = SelectObject(dc, ctx->fonts.bold ? ctx->fonts.bold : HFONT(SendMessageA(dlg, WM_GETFONT, 0, 0)));
     SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-    const std::wstring name = widen(m.name);
-    DrawTextW(dc, name.c_str(), -1, &top, DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS | DT_NOPREFIX);
-    SelectObject(dc, HFONT(SendMessageW(dlg, WM_GETFONT, 0, 0)));
+    const std::string name = m.name;
+    DrawTextA(dc, name.c_str(), -1, &top, DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, HFONT(SendMessageA(dlg, WM_GETFONT, 0, 0)));
     SetTextColor(dc, kGrey);
-    const std::wstring host = widen(m.port == 22 ? m.host : m.host + ":" + std::to_string(m.port));
-    DrawTextW(dc, host.c_str(), -1, &bottom, DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
+    const std::string host = m.port == 22 ? m.host : m.host + ":" + std::to_string(m.port);
+    DrawTextA(dc, host.c_str(), -1, &bottom, DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
     SelectObject(dc, old);
     if (d.itemState & ODS_FOCUS) DrawFocusRect(dc, &r);
 }
 
 INT_PTR CALLBACK setup_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* ctx = reinterpret_cast<SetupCtx*>(GetWindowLongPtrW(dlg, DWLP_USER));
+    auto* ctx = reinterpret_cast<SetupCtx*>(GetWindowLongPtrA(dlg, DWLP_USER));
     switch (msg) {
     case WM_MEASUREITEM: {   // arrives before WM_INITDIALOG: needs only the dialog font
         auto* m = reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
         if (m->CtlID != IDC_SETUP_LIST) break;
         m->itemHeight = UINT(dlu_rect(dlg, 0, 0, 0, 24).bottom);
-        SetWindowLongPtrW(dlg, DWLP_MSGRESULT, TRUE);
+        SetWindowLongPtrA(dlg, DWLP_MSGRESULT, TRUE);
         return TRUE;
     }
     case WM_DRAWITEM:
         setup_draw_item(dlg, ctx, *reinterpret_cast<DRAWITEMSTRUCT*>(lp));
-        SetWindowLongPtrW(dlg, DWLP_MSGRESULT, TRUE);
+        SetWindowLongPtrA(dlg, DWLP_MSGRESULT, TRUE);
         return TRUE;
     case WM_INITDIALOG: {
-        SetWindowLongPtrW(dlg, DWLP_USER, LONG_PTR(lp));
+        SetWindowLongPtrA(dlg, DWLP_USER, LONG_PTR(lp));
         ctx = reinterpret_cast<SetupCtx*>(lp);
         apply_icon(dlg);
         ctx->fonts.make(dlg, 1.6);
         set_font(dlg, IDC_SETUP_TITLE, ctx->fonts.title);
-        SetDlgItemTextW(dlg, IDC_SETUP_SSH_PORT, L"22");
-        SetDlgItemTextW(dlg, IDC_SETUP_PORT, L"51820");
+        SetDlgItemTextA(dlg, IDC_SETUP_SSH_PORT, "22");
+        SetDlgItemTextA(dlg, IDC_SETUP_PORT, "51820");
         check(dlg, IDC_SETUP_REUSE, true);
-        ctx->browser = std::make_unique<MacBrowser>([dlg] { PostMessageW(dlg, WM_MACS_CHANGED, 0, 0); });
+        ctx->browser = std::make_unique<MacBrowser>([dlg] { PostMessageA(dlg, WM_MACS_CHANGED, 0, 0); });
         ctx->typed_address = !ctx->browser->available();
         if (ctx->previous) {
             // Setting up again: keep the address that worked (Bonjour may still list it), and the account.
@@ -696,13 +682,13 @@ INT_PTR CALLBACK setup_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         return FALSE;
     }
     case WM_DPICHANGED:
-        PostMessageW(dlg, WM_REFONT, 0, 0);   // Windows rescales the dialog itself; our fonts follow after
+        PostMessageA(dlg, WM_REFONT, 0, 0);   // Windows rescales the dialog itself; our fonts follow after
         break;
     case WM_REFONT:
         if (!ctx) break;
         ctx->fonts.make(dlg, 1.6);
         set_font(dlg, IDC_SETUP_TITLE, ctx->fonts.title);
-        SendDlgItemMessageW(dlg, IDC_SETUP_LIST, LB_SETITEMHEIGHT, 0, LPARAM(dlu_rect(dlg, 0, 0, 0, 24).bottom));
+        SendDlgItemMessageA(dlg, IDC_SETUP_LIST, LB_SETITEMHEIGHT, 0, LPARAM(dlu_rect(dlg, 0, 0, 0, 24).bottom));
         setup_layout(dlg, *ctx);
         return TRUE;
     case WM_MACS_CHANGED:
@@ -720,20 +706,20 @@ INT_PTR CALLBACK setup_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return TRUE;
     case WM_SETUP_STEP: {
-        std::unique_ptr<std::wstring> title(reinterpret_cast<std::wstring*>(lp));
+        std::unique_ptr<std::string> title(reinterpret_cast<std::string*>(lp));
         const int step = int(LOWORD(wp)), total = int(HIWORD(wp));
         if (total > 0) ctx->total_steps = total;
         HWND bar = GetDlgItem(dlg, IDC_SETUP_PROGRESS);
-        SendMessageW(bar, PBM_SETRANGE32, 0, LPARAM(ctx->total_steps));
-        SendMessageW(bar, PBM_SETPOS, WPARAM(step), 0);
+        SendMessageA(bar, PBM_SETRANGE32, 0, LPARAM(ctx->total_steps));
+        SendMessageA(bar, PBM_SETPOS, WPARAM(step), 0);
         if (title) {
-            set_text(dlg, IDC_SETUP_STATUS, L"Step " + std::to_wstring(step) + L" of " + std::to_wstring(ctx->total_steps) + L": " + *title);
-            append_log(dlg, L"[" + std::to_wstring(step) + L"/" + std::to_wstring(ctx->total_steps) + L"] " + *title);
+            set_text(dlg, IDC_SETUP_STATUS, "Step " + std::to_string(step) + " of " + std::to_string(ctx->total_steps) + ": " + *title);
+            append_log(dlg, "[" + std::to_string(step) + "/" + std::to_string(ctx->total_steps) + "] " + *title);
         }
         return TRUE;
     }
     case WM_SETUP_LOG: {
-        std::unique_ptr<std::wstring> line(reinterpret_cast<std::wstring*>(lp));
+        std::unique_ptr<std::string> line(reinterpret_cast<std::string*>(lp));
         if (line) append_log(dlg, *line);
         return TRUE;
     }
@@ -759,7 +745,7 @@ INT_PTR CALLBACK setup_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         switch (nm->idFrom) {
         case IDC_SETUP_ADDR_LINK:
             ctx->typed_address = true;
-            SendDlgItemMessageW(dlg, IDC_SETUP_LIST, LB_SETCURSEL, WPARAM(-1), 0);
+            SendDlgItemMessageA(dlg, IDC_SETUP_LIST, LB_SETCURSEL, WPARAM(-1), 0);
             setup_layout(dlg, *ctx);
             SetFocus(GetDlgItem(dlg, IDC_SETUP_HOST));
             return TRUE;
@@ -807,7 +793,7 @@ INT_PTR CALLBACK setup_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             switch (ctx->page) {
             case SetupPage::Running:
                 ctx->cancel = true;                      // run_setup() aborts its next wait; clicking again is harmless
-                set_text(dlg, IDC_SETUP_STATUS, std::wstring(L"Stopping..."));
+                set_text(dlg, IDC_SETUP_STATUS, std::string("Stopping..."));
                 break;
             case SetupPage::Done: setup_leave_done(dlg, *ctx, false); break;
             case SetupPage::Failed:
@@ -825,7 +811,7 @@ INT_PTR CALLBACK setup_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_CLOSE:
-        SendMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+        SendMessageA(dlg, WM_COMMAND, IDCANCEL, 0);
         return TRUE;
     default: break;
     }
@@ -836,7 +822,7 @@ SetupResult run_setup_dialog(HWND owner, const Settings* previous) {
     auto ctx = std::make_shared<SetupCtx>();
     ctx->self = ctx;
     ctx->previous = previous;
-    const INT_PTR r = DialogBoxParamW(g_instance, MAKEINTRESOURCEW(IDD_SETUP), owner, setup_proc, LPARAM(ctx.get()));
+    const INT_PTR r = DialogBoxParamA(g_instance, MAKEINTRESOURCEA(IDD_SETUP), owner, setup_proc, LPARAM(ctx.get()));
     LOG_INFO("app", "setup dialog closed (%d, paired=%d, connect=%d)", int(r), int(ctx->result.paired), int(ctx->result.connect_now));
     ctx->browser.reset();
     // The dialog does not end while a run is in progress (Cancel waits for the Mac to be rolled back),
@@ -886,11 +872,11 @@ void connect_layout(HWND dlg, ConnectCtx& ctx) {
     show(dlg, {IDC_CONN_AS}, saved);
     show(dlg, {IDC_CONN_USER_LBL, IDC_CONN_USER, IDC_CONN_PASS_LBL, IDC_CONN_PASS, IDC_CONN_REMEMBER}, !saved);
     if (saved) {
-        SetDlgItemTextW(dlg, IDC_CONN_AS, (L"as " + widen(ctx.saved_user) + L" \x00B7 <a>Use another account</a>").c_str());
+        SetDlgItemTextA(dlg, IDC_CONN_AS, ("as " + ctx.saved_user + " \xC2\xB7 <a>Use another account</a>").c_str());
         // Centre the link under the Connect button: SysLink has no centring style of its own.
         const RECT card = dlu_rect(dlg, kCardX, kCardY, kCardW, kCardH);
         SIZE ideal{};
-        SendDlgItemMessageW(dlg, IDC_CONN_AS, LM_GETIDEALSIZE, WPARAM(card.right - card.left), LPARAM(&ideal));
+        SendDlgItemMessageA(dlg, IDC_CONN_AS, LM_GETIDEALSIZE, WPARAM(card.right - card.left), LPARAM(&ideal));
         const RECT slot = dlu_rect(dlg, 24, 152, 252, 10);
         const int w = std::min<int>(ideal.cx + 2, slot.right - slot.left);
         SetWindowPos(GetDlgItem(dlg, IDC_CONN_AS), nullptr, (card.left + card.right - w) / 2, slot.top, w,
@@ -901,7 +887,7 @@ void connect_layout(HWND dlg, ConnectCtx& ctx) {
     InvalidateRect(dlg, nullptr, TRUE);
 }
 
-void connect_set_view(HWND dlg, ConnectCtx& ctx, LinkView v, const std::wstring& status, const std::wstring& problem) {
+void connect_set_view(HWND dlg, ConnectCtx& ctx, LinkView v, const std::string& status, const std::string& problem) {
     ctx.view = v;
     set_text(dlg, IDC_CONN_STATUS, status);
     set_text(dlg, IDC_CONN_PROBLEM, problem);
@@ -913,16 +899,16 @@ void connect_start_check(HWND dlg, ConnectCtx& ctx) {
     if (ctx.checking) return;
     if (ctx.checker.joinable()) ctx.checker.join();
     ctx.checking = true;
-    connect_set_view(dlg, ctx, LinkView::Checking, L"Checking the connection...", L"");
+    connect_set_view(dlg, ctx, LinkView::Checking, "Checking the connection...", "");
     auto keep = ctx.self;
-    ctx.checker = std::thread([dlg, keep] { keep->link = check_link(); PostMessageW(dlg, WM_LINK_DONE, 0, 0); });
+    ctx.checker = std::thread([dlg, keep] { keep->link = check_link(); PostMessageA(dlg, WM_LINK_DONE, 0, 0); });
 }
 
 void connect_show_status(HWND dlg, ConnectCtx& ctx) {
     if (ctx.checker.joinable()) ctx.checker.join();
     ctx.checking = false;
-    if (ctx.link.screen_sharing_reachable) connect_set_view(dlg, ctx, LinkView::Ready, L"\x25CF Ready", L"");
-    else connect_set_view(dlg, ctx, LinkView::Waiting, L"\x25CF Waiting for the Mac", widen(ctx.link.problem));
+    if (ctx.link.screen_sharing_reachable) connect_set_view(dlg, ctx, LinkView::Ready, "\xE2\x97\x8F Ready", "");
+    else connect_set_view(dlg, ctx, LinkView::Waiting, "\xE2\x97\x8F Waiting for the Mac", ctx.link.problem);
 }
 
 void connect_load_saved(ConnectCtx& ctx) {
@@ -933,7 +919,7 @@ void connect_load_saved(ConnectCtx& ctx) {
 
 void connect_save(ConnectCtx& ctx) {
     try { save_settings(ctx.settings); }
-    catch (const std::exception& e) { gui_message(L"scshr", L"The settings could not be saved: " + widen(e.what()), true); }
+    catch (const std::exception& e) { gui_message("scshr", "The settings could not be saved: " + std::string(e.what()), true); }
 }
 
 void connect_run(HWND dlg, ConnectCtx& ctx) {
@@ -944,9 +930,9 @@ void connect_run(HWND dlg, ConnectCtx& ctx) {
     } else {
         user = dlg_text(dlg, IDC_CONN_USER);
         password = dlg_text(dlg, IDC_CONN_PASS);
-        if (user.empty()) { gui_message(L"scshr", L"Type the name of the Mac account you want to sign in to.", true); SetFocus(GetDlgItem(dlg, IDC_CONN_USER)); return; }
+        if (user.empty()) { gui_message("scshr", "Type the name of the Mac account you want to sign in to.", true); SetFocus(GetDlgItem(dlg, IDC_CONN_USER)); return; }
         // run_viewer() would fall back to a console password prompt, and this process has no console.
-        if (password.empty()) { gui_message(L"scshr", L"Type the password for that Mac account.", true); SetFocus(GetDlgItem(dlg, IDC_CONN_PASS)); return; }
+        if (password.empty()) { gui_message("scshr", "Type the password for that Mac account.", true); SetFocus(GetDlgItem(dlg, IDC_CONN_PASS)); return; }
         ctx.settings.screen_user = user;
         ctx.settings.remember_password = checked(dlg, IDC_CONN_REMEMBER) &&
                                          credential_store(kScreenSharingCredential, user, password);
@@ -959,7 +945,7 @@ void connect_run(HWND dlg, ConnectCtx& ctx) {
         connect_load_saved(ctx);
         if (ctx.saved_password) {
             ctx.other_account = false;
-            SetDlgItemTextW(dlg, IDC_CONN_PASS, L"");
+            SetDlgItemTextA(dlg, IDC_CONN_PASS, "");
         }
         connect_layout(dlg, ctx);
     }
@@ -971,44 +957,44 @@ void connect_run(HWND dlg, ConnectCtx& ctx) {
 
 void connect_toggle_shortcut(ConnectCtx& ctx) {
     if (shortcut_exists(ctx.settings)) {
-        DeleteFileW(widen(ctx.settings.desktop_shortcut).c_str());
+        DeleteFileA(ctx.settings.desktop_shortcut.c_str());
         ctx.settings.desktop_shortcut.clear();
     } else {
         std::string why;
-        const std::wstring path = make_desktop_shortcut(mac_label_of(ctx.settings), why);
-        if (path.empty()) { gui_message(L"scshr", L"The desktop shortcut could not be made: " + widen(why) + L".", true); return; }
-        ctx.settings.desktop_shortcut = narrow(path);
+        const std::string path = make_desktop_shortcut(mac_label_of(ctx.settings), why);
+        if (path.empty()) { gui_message("scshr", "The desktop shortcut could not be made: " + why + ".", true); return; }
+        ctx.settings.desktop_shortcut = path;
     }
     connect_save(ctx);
 }
 
 void connect_menu(HWND dlg, ConnectCtx& ctx) {
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDC_CONN_CHECK, L"Check the connection");
-    AppendMenuW(m, MF_STRING, IDC_CONN_OPTIONS, L"Options...");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, IDC_CONN_SHORTCUT,
-                shortcut_exists(ctx.settings) ? L"Remove the desktop shortcut" : L"Put a shortcut on the desktop");
-    AppendMenuW(m, MF_STRING, IDC_CONN_SETUP_AGAIN, L"Set up again...");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, IDC_CONN_REMOVE, L"Remove this Mac...");
+    AppendMenuA(m, MF_STRING, IDC_CONN_CHECK, "Check the connection");
+    AppendMenuA(m, MF_STRING, IDC_CONN_OPTIONS, "Options...");
+    AppendMenuA(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(m, MF_STRING, IDC_CONN_SHORTCUT,
+                shortcut_exists(ctx.settings) ? "Remove the desktop shortcut" : "Put a shortcut on the desktop");
+    AppendMenuA(m, MF_STRING, IDC_CONN_SETUP_AGAIN, "Set up again...");
+    AppendMenuA(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(m, MF_STRING, IDC_CONN_REMOVE, "Remove this Mac...");
     RECT r;
     GetWindowRect(GetDlgItem(dlg, IDC_CONN_MENU), &r);
     const UINT cmd = UINT(TrackPopupMenu(m, TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, r.right, r.bottom, 0, dlg, nullptr));
     DestroyMenu(m);
-    if (cmd) SendMessageW(dlg, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+    if (cmd) SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
 }
 
 void connect_remove(HWND dlg, ConnectCtx& ctx) {
-    const std::wstring label = widen(mac_label_of(ctx.settings));
-    const std::wstring q = L"Remove the connection to " + label + L"?\r\n\r\n"
-                           L"This PC will stop being able to reach that Mac until you set it up again.";
-    if (MessageBoxW(dlg, q.c_str(), L"Remove this Mac", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    const std::string label = mac_label_of(ctx.settings);
+    const std::string q = "Remove the connection to " + label + "?\r\n\r\n"
+                           "This PC will stop being able to reach that Mac until you set it up again.";
+    if (MessageBoxA(dlg, q.c_str(), "Remove this Mac", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
 
     PasswordCtx pc;
-    pc.prompt = L"To clean up the Mac as well, type the password for " + widen(ctx.settings.ssh_user) +
-                L" on " + label + L". Choose Skip to remove the connection from this PC only.";
-    const INT_PTR pr = DialogBoxParamW(g_instance, MAKEINTRESOURCEW(IDD_PASSWORD), dlg, password_proc, LPARAM(&pc));
+    pc.prompt = "To clean up the Mac as well, type the password for " + ctx.settings.ssh_user +
+                " on " + label + ". Choose Skip to remove the connection from this PC only.";
+    const INT_PTR pr = DialogBoxParamA(g_instance, MAKEINTRESOURCEA(IDD_PASSWORD), dlg, password_proc, LPARAM(&pc));
 
     SetupRequest& req = ctx.unpair_req;
     req = SetupRequest{};
@@ -1018,15 +1004,15 @@ void connect_remove(HWND dlg, ConnectCtx& ctx) {
     req.expected_hostkey = ctx.settings.ssh_hostkey_sha256;
     ctx.unpair_with_mac = pr == IDOK && !pc.password.empty();
     // The shortcut would only open a Mac this PC can no longer reach.
-    if (shortcut_exists(ctx.settings)) DeleteFileW(widen(ctx.settings.desktop_shortcut).c_str());
+    if (shortcut_exists(ctx.settings)) DeleteFileA(ctx.settings.desktop_shortcut.c_str());
 
     ctx.unpairing = true;
     for (int id : kConnectControls) EnableWindow(GetDlgItem(dlg, id), FALSE);
-    connect_set_view(dlg, ctx, LinkView::Busy, L"Removing...", L"");
+    connect_set_view(dlg, ctx, LinkView::Busy, "Removing...", "");
     auto keep = ctx.self;
     ctx.unpairer = std::thread([dlg, keep] {
         keep->unpair_lines = run_unpair(keep->unpair_with_mac ? &keep->unpair_req : nullptr, false);
-        PostMessageW(dlg, WM_UNPAIR_DONE, 0, 0);
+        PostMessageA(dlg, WM_UNPAIR_DONE, 0, 0);
     });
 }
 
@@ -1034,10 +1020,10 @@ void connect_remove_done(HWND dlg, ConnectCtx& ctx) {
     if (ctx.unpairer.joinable()) ctx.unpairer.join();
     ctx.unpairing = false;
     for (int id : kConnectControls) EnableWindow(GetDlgItem(dlg, id), TRUE);
-    std::wstring report;
-    for (const auto& l : ctx.unpair_lines) report += widen(l) + L"\r\n";
-    if (report.empty()) report = L"The connection was removed.";
-    gui_message(L"Remove this Mac", report, false);
+    std::string report;
+    for (const auto& l : ctx.unpair_lines) report += l + "\r\n";
+    if (report.empty()) report = "The connection was removed.";
+    gui_message("Remove this Mac", report, false);
     EndDialog(dlg, IDC_CONN_REMOVE);
 }
 
@@ -1048,15 +1034,15 @@ void connect_fonts(HWND dlg, ConnectCtx& ctx) {
 }
 
 INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* ctx = reinterpret_cast<ConnectCtx*>(GetWindowLongPtrW(dlg, DWLP_USER));
+    auto* ctx = reinterpret_cast<ConnectCtx*>(GetWindowLongPtrA(dlg, DWLP_USER));
     switch (msg) {
     case WM_INITDIALOG: {
-        SetWindowLongPtrW(dlg, DWLP_USER, LONG_PTR(lp));
+        SetWindowLongPtrA(dlg, DWLP_USER, LONG_PTR(lp));
         ctx = reinterpret_cast<ConnectCtx*>(lp);
         apply_icon(dlg);
         ctx->card = CreateSolidBrush(GetSysColor(COLOR_WINDOW));
         connect_fonts(dlg, *ctx);
-        SetDlgItemTextW(dlg, IDC_CONN_MENU, L"\x2026");
+        SetDlgItemTextA(dlg, IDC_CONN_MENU, "\xE2\x80\xA6");
         set_text(dlg, IDC_CONN_MAC, mac_label_of(ctx->settings));
         connect_load_saved(*ctx);
         set_text(dlg, IDC_CONN_USER, ctx->saved_user);
@@ -1071,7 +1057,7 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         if (ctx && ctx->card) { DeleteObject(ctx->card); ctx->card = nullptr; }
         break;
     case WM_DPICHANGED:
-        PostMessageW(dlg, WM_REFONT, 0, 0);
+        PostMessageA(dlg, WM_REFONT, 0, 0);
         break;
     case WM_REFONT:
         if (!ctx) break;
@@ -1094,7 +1080,7 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(dc, ob);
         SelectObject(dc, op);
         DeleteObject(pen);
-        SetWindowLongPtrW(dlg, DWLP_MSGRESULT, TRUE);
+        SetWindowLongPtrA(dlg, DWLP_MSGRESULT, TRUE);
         return TRUE;
     }
     case WM_LINK_DONE:
@@ -1120,11 +1106,11 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         const auto* nm = reinterpret_cast<const NMHDR*>(lp);
         if (ctx && !ctx->unpairing && nm->idFrom == IDC_CONN_AS && (nm->code == NM_CLICK || nm->code == NM_RETURN)) {
             ctx->other_account = true;
-            SetDlgItemTextW(dlg, IDC_CONN_PASS, L"");
+            SetDlgItemTextA(dlg, IDC_CONN_PASS, "");
             check(dlg, IDC_CONN_REMEMBER, true);
             connect_layout(dlg, *ctx);
             SetFocus(GetDlgItem(dlg, IDC_CONN_USER));
-            SendDlgItemMessageW(dlg, IDC_CONN_USER, EM_SETSEL, 0, -1);
+            SendDlgItemMessageA(dlg, IDC_CONN_USER, EM_SETSEL, 0, -1);
             return TRUE;
         }
         break;
@@ -1146,7 +1132,7 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         case IDC_CONN_OPTIONS: {
             OptionsCtx oc{&ctx->settings};
-            if (DialogBoxParamW(g_instance, MAKEINTRESOURCEW(IDD_OPTIONS), dlg, options_proc, LPARAM(&oc)) == IDOK) connect_save(*ctx);
+            if (DialogBoxParamA(g_instance, MAKEINTRESOURCEA(IDD_OPTIONS), dlg, options_proc, LPARAM(&oc)) == IDOK) connect_save(*ctx);
             return TRUE;
         }
         case IDC_CONN_REMOVE:
@@ -1161,7 +1147,7 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_CLOSE:
-        SendMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+        SendMessageA(dlg, WM_COMMAND, IDCANCEL, 0);
         return TRUE;
     default: break;
     }
@@ -1172,7 +1158,7 @@ int run_connect_dialog(HWND owner, const Settings& s) {
     auto ctx = std::make_shared<ConnectCtx>();
     ctx->self = ctx;
     ctx->settings = s;
-    const INT_PTR r = DialogBoxParamW(g_instance, MAKEINTRESOURCEW(IDD_CONNECT), owner, connect_proc, LPARAM(ctx.get()));
+    const INT_PTR r = DialogBoxParamA(g_instance, MAKEINTRESOURCEA(IDD_CONNECT), owner, connect_proc, LPARAM(ctx.get()));
     LOG_INFO("app", "connect dialog closed (%d)", int(r));
     // A link check (ICMP + RFB probe, up to ~7 s) may still be running: it holds its own reference to
     // the context, so it is left to finish (or die with the process) instead of keeping a windowless
@@ -1186,18 +1172,17 @@ int run_connect_dialog(HWND owner, const Settings& s) {
 
 }  // namespace
 
-void gui_message(const wchar_t* title, const std::wstring& text, bool error) {
-    MessageBoxW(GetActiveWindow(), text.c_str(), title, MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
+void gui_message(const char* title, const std::string& text, bool error) {
+    MessageBoxA(GetActiveWindow(), text.c_str(), title, MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
 }
 
 int run_gui(HINSTANCE instance, bool connect_now) {
     g_instance = instance;
     // The GUI has no console: keep a log where support can find it (shutdown stages included).
-    if (const wchar_t* la = _wgetenv(L"LOCALAPPDATA")) {
-        const std::wstring dir = std::wstring(la) + L"\\scshr";
-        CreateDirectoryW(dir.c_str(), nullptr);
-        // ponytail: fopen() takes an ANSI path, so a non-ASCII profile name gets no GUI log.
-        log_set_file(narrow(dir + L"\\scshr-gui.log"));
+    if (const char* la = std::getenv("LOCALAPPDATA")) {
+        const std::string dir = std::string(la) + "\\scshr";
+        CreateDirectoryA(dir.c_str(), nullptr);
+        log_set_file(dir + "\\scshr-gui.log");
         LOG_INFO("app", "scshr GUI started%s", connect_now ? " (--connect)" : "");
     }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

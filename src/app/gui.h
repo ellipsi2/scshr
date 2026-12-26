@@ -22,6 +22,6 @@ namespace scshr::app {
 int run_gui(HINSTANCE instance, bool connect_now);
 
 // Shows a plain-language error/notice box owned by the current foreground window.
-void gui_message(const wchar_t* title, const std::wstring& text, bool error);
+void gui_message(const char* title, const std::string& text, bool error);   // UTF-8
 
 }  // namespace scshr::app

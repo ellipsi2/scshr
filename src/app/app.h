@@ -24,14 +24,14 @@ struct WindowEvents {
 
 class Window {
 public:
-    Window(const std::wstring& title, int client_w, int client_h, WindowEvents ev);
+    Window(const std::string& title, int client_w, int client_h, WindowEvents ev);   // title: UTF-8
     ~Window();
     HWND hwnd() const { return hwnd_; }
     void pump();                     // process pending messages (non-blocking)
     bool closed() const { return closed_; }
     std::pair<int, int> client_size() const;
     float dpi_scale() const;
-    void set_title(const std::wstring& t);
+    void set_title(const std::string& t);   // UTF-8
     void set_client_size(int w, int h);
     void lock_aspect(int w, int h);  // 0,0 = free
     void show_cursor(bool show);

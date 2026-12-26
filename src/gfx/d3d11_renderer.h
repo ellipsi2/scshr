@@ -25,12 +25,12 @@ namespace scshr {
 
 struct AdapterInfo {
     int index = 0;
-    std::wstring description;
+    std::string description;            // UTF-8
     uint32_t vendor_id = 0, device_id = 0;
     LUID luid{};
     bool software = false;
     size_t dedicated_vram = 0;
-    std::vector<std::wstring> outputs;   // monitor device names attached to this adapter
+    std::vector<std::string> outputs;    // monitor device names attached to this adapter (UTF-8)
     std::vector<HMONITOR> monitors;
 };
 

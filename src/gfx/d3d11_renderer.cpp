@@ -1,6 +1,7 @@
 #include "gfx/d3d11_renderer.h"
 #include "common/clock.h"
 #include "common/log.h"
+#include "common/utf8.h"
 
 #include <d3d11.h>
 #include <d3d11_1.h>
@@ -83,8 +84,6 @@ ComPtr<ID3DBlob> compile(const char* entry, const char* target) {
     return code;
 }
 
-std::string narrow(const std::wstring& w) { std::string s; for (wchar_t c : w) s.push_back(c < 128 ? char(c) : '?'); return s; }
-
 enum class Layout { None, Nv12, Planar, Vuyx };
 
 struct TileView {
@@ -149,10 +148,10 @@ std::vector<AdapterInfo> D3D11Renderer::enumerate_adapters() {
     ComPtr<IDXGIAdapter1> a;
     for (UINT i = 0; f->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
         DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d);
-        AdapterInfo ai; ai.index = int(i); ai.description = d.Description; ai.vendor_id = d.VendorId; ai.device_id = d.DeviceId; ai.luid = d.AdapterLuid;
+        AdapterInfo ai; ai.index = int(i); ai.description = from_utf16(d.Description); ai.vendor_id = d.VendorId; ai.device_id = d.DeviceId; ai.luid = d.AdapterLuid;
         ai.software = (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0; ai.dedicated_vram = d.DedicatedVideoMemory;
         ComPtr<IDXGIOutput> o;
-        for (UINT j = 0; a->EnumOutputs(j, &o) != DXGI_ERROR_NOT_FOUND; ++j) { DXGI_OUTPUT_DESC od; o->GetDesc(&od); ai.outputs.push_back(od.DeviceName); ai.monitors.push_back(od.Monitor); o.Reset(); }
+        for (UINT j = 0; a->EnumOutputs(j, &o) != DXGI_ERROR_NOT_FOUND; ++j) { DXGI_OUTPUT_DESC od; o->GetDesc(&od); ai.outputs.push_back(from_utf16(od.DeviceName)); ai.monitors.push_back(od.Monitor); o.Reset(); }
         out.push_back(std::move(ai));
         a.Reset();
     }
@@ -172,12 +171,12 @@ void D3D11Renderer::init(HWND hwnd, const RendererConfig& cfg) {
     }
     adapter_ = adapters[size_t(chosen)];
     for (auto& a : adapters) {
-        LOG_INFO("gfx", "adapter %d: %s vendor=0x%04x device=0x%04x luid=%08x:%08x vram=%zuMB outputs=%zu%s%s", a.index, narrow(a.description).c_str(), a.vendor_id, a.device_id,
+        LOG_INFO("gfx", "adapter %d: %s vendor=0x%04x device=0x%04x luid=%08x:%08x vram=%zuMB outputs=%zu%s%s", a.index, a.description.c_str(), a.vendor_id, a.device_id,
                  (unsigned)a.luid.HighPart, (unsigned)a.luid.LowPart, a.dedicated_vram >> 20, a.outputs.size(), a.software ? " [software]" : "", a.index == chosen ? "  <== selected" : "");
     }
-    MONITORINFOEXW mi{}; mi.cbSize = sizeof mi; GetMonitorInfoW(mon, &mi);
+    MONITORINFOEXA mi{}; mi.cbSize = sizeof mi; GetMonitorInfoA(mon, &mi);
     bool monitor_on_selected = false; for (HMONITOR m : adapter_.monitors) if (m == mon) monitor_on_selected = true;
-    LOG_INFO("gfx", "window monitor: %s (%s the selected adapter%s)", narrow(mi.szDevice).c_str(), monitor_on_selected ? "attached to" : "NOT attached to",
+    LOG_INFO("gfx", "window monitor: %s (%s the selected adapter%s)", mi.szDevice, monitor_on_selected ? "attached to" : "NOT attached to",
              monitor_on_selected ? "; no cross-adapter presentation" : " — DWM will copy each frame across adapters (Optimus-style); use --adapter to change");
 
     ComPtr<IDXGIFactory1> f1;
@@ -230,7 +229,7 @@ void D3D11Renderer::init(HWND hwnd, const RendererConfig& cfg) {
 std::string D3D11Renderer::describe() const {
     char buf[512];
     snprintf(buf, sizeof buf, "D3D11 device: %s (vendor 0x%04x) FL=%s decode: h264=%s hevc_main=%s hevc_444=n/a(D3D11VA) present=%s tearing_supported=%s swap=FLIP_DISCARD latency=1 waitable",
-             narrow(adapter_.description).c_str(), adapter_.vendor_id, p_->feature_level >= D3D_FEATURE_LEVEL_11_1 ? "11.1" : "11.0", p_->decode_h264 ? "yes" : "no", p_->decode_hevc ? "yes" : "no",
+             adapter_.description.c_str(), adapter_.vendor_id, p_->feature_level >= D3D_FEATURE_LEVEL_11_1 ? "11.1" : "11.0", p_->decode_h264 ? "yes" : "no", p_->decode_hevc ? "yes" : "no",
              present_mode_.c_str(), tearing_supported_ ? "yes" : "no");
     return buf;
 }

@@ -33,11 +33,11 @@ struct TunnelState {
 };
 
 struct Paths {
-    std::wstring dir;         // %ProgramData%\scshr           (SYSTEM + Administrators only)
-    std::wstring conf;        // %ProgramData%\scshr\scshr.conf
-    std::wstring identity;    // DPAPI-protected private key blob
-    std::wstring pubkey;      // local public key (not secret)
-    std::wstring state;       // TunnelState
+    std::string dir;         // %ProgramData%\scshr           (SYSTEM + Administrators only)
+    std::string conf;        // %ProgramData%\scshr\scshr.conf
+    std::string identity;    // DPAPI-protected private key blob
+    std::string pubkey;      // local public key (not secret)
+    std::string state;       // TunnelState
 };
 Paths paths();
 
@@ -48,7 +48,7 @@ bool is_elevated();
 int relaunch_elevated(int argc, char** argv);
 
 // ── bundled components ────────────────────────────────────────────────────────────────────
-struct Components { std::wstring tunnel_dll, wireguard_dll; };
+struct Components { std::string tunnel_dll, wireguard_dll; };
 // Locates tunnel.dll + wireguard.dll next to the executable. Throws with the fetch instructions
 // if either is missing. Called before anything is mutated.
 Components validate_components();
@@ -62,12 +62,10 @@ KeyPair generate_keypair(const Components& c);
 KeyPair load_or_create_identity(const Components& c, bool& created);
 
 // ── secure files (SYSTEM + Administrators only; used for state, settings and host-key pins) ─
-void ensure_secure_dir(const std::wstring& dir);
-void write_secure_file(const std::wstring& path, const std::string& data);
-std::optional<std::string> read_file(const std::wstring& path);
-std::string narrow(const std::wstring& w);   // UTF-16 → UTF-8
-std::wstring widen(const std::string& s);    // UTF-8 → UTF-16
-std::wstring exe_dir();
+void ensure_secure_dir(const std::string& dir);
+void write_secure_file(const std::string& path, const std::string& data);
+std::optional<std::string> read_file(const std::string& path);
+std::string exe_dir();
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────
 std::optional<TunnelState> load_state();
@@ -107,7 +105,7 @@ struct RouteAudit {
 RouteAudit audit_routes(const std::string& peer_ip);
 
 // ── service entry point (scshr.exe /wireguard-service <conf>) ─────────────────────────────
-int run_tunnel_service(const wchar_t* conf_path);
+int run_tunnel_service(const std::string& conf_path);
 
 // ── uninstall ─────────────────────────────────────────────────────────────────────────────
 // Removes the scshr service, config and state. Keeps the identity unless `reset_identity`.

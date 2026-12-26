@@ -37,13 +37,6 @@
 namespace scshr::app {
 namespace {
 
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
-    std::wstring w(size_t(n > 0 ? n : 0), L'\0');
-    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), w.data(), n);
-    return w;
-}
 
 std::string read_password(const ViewerOptions& o) {
     if (!o.password_stdin) {
@@ -94,16 +87,16 @@ class ReconnectPanel {
 public:
     enum class Action { None, TryNow, Disconnect };
 
-    ReconnectPanel(HWND owner, std::wstring label) : label_(std::move(label)) {
-        dlg_ = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_RECONNECT), owner, proc, LPARAM(this));
+    ReconnectPanel(HWND owner, std::string label) : label_(std::move(label)) {
+        dlg_ = CreateDialogParamA(GetModuleHandleA(nullptr), MAKEINTRESOURCEA(IDD_RECONNECT), owner, proc, LPARAM(this));
         if (!dlg_) { LOG_WARN("app", "reconnect panel could not be created (%lu)", GetLastError()); return; }
-        HFONT base = HFONT(SendMessageW(dlg_, WM_GETFONT, 0, 0));
-        LOGFONTW lf{};
-        if (base && GetObjectW(base, sizeof lf, &lf)) {
+        HFONT base = HFONT(SendMessageA(dlg_, WM_GETFONT, 0, 0));
+        LOGFONTA lf{};
+        if (base && GetObjectA(base, sizeof lf, &lf)) {
             lf.lfHeight = LONG(std::lround(lf.lfHeight * 1.3));
             lf.lfWeight = FW_SEMIBOLD;
-            title_font_ = CreateFontIndirectW(&lf);
-            SendDlgItemMessageW(dlg_, IDC_RC_TITLE, WM_SETFONT, WPARAM(title_font_), TRUE);
+            title_font_ = CreateFontIndirectA(&lf);
+            SendDlgItemMessageA(dlg_, IDC_RC_TITLE, WM_SETFONT, WPARAM(title_font_), TRUE);
         }
         RECT o, d;
         GetWindowRect(owner, &o);
@@ -126,47 +119,51 @@ public:
     // Counting down to attempt `attempt` of `total`; `last_error` is why the previous attempt failed.
     void waiting(int attempt, int total, const std::string& last_error) {
         keep_only_disconnect();
-        set(IDC_RC_TITLE, L"Reconnecting to " + label_);
-        set(IDC_RC_TEXT, last_error.empty() ? std::wstring(L"The link dropped. scshr keeps this window and tries again by itself.")
-                                            : L"Not yet: " + shorten(last_error));
+        set(IDC_RC_TITLE, "Reconnecting to " + label_);
+        set(IDC_RC_TEXT, last_error.empty() ? std::string("The link dropped. scshr keeps this window and tries again by itself.")
+                                            : "Not yet: " + shorten(last_error));
         progress(attempt - 1, total);
-        set(IDC_RC_TRY, L"Try " + std::to_wstring(attempt) + L" of " + std::to_wstring(total));
-        set(IDOK, L"Try now");
+        set(IDC_RC_TRY, "Try " + std::to_string(attempt) + " of " + std::to_string(total));
+        set(IDOK, "Try now");
         EnableWindow(GetDlgItem(dlg_, IDOK), TRUE);
     }
     void connecting(int attempt, int total) {
         keep_only_disconnect();
-        set(IDC_RC_TEXT, L"Connecting...");
+        set(IDC_RC_TEXT, "Connecting...");
         progress(attempt, total);
         EnableWindow(GetDlgItem(dlg_, IDOK), FALSE);
     }
     void gave_up(const std::string& last_error) {
         keep_only_disconnect();
-        set(IDC_RC_TITLE, L"Could not reconnect to " + label_);
-        set(IDC_RC_TEXT, last_error.empty() ? std::wstring(L"The Mac did not answer.") : shorten(last_error));
-        set(IDC_RC_TRY, L"");
-        set(IDOK, L"Try again");
+        set(IDC_RC_TITLE, "Could not reconnect to " + label_);
+        set(IDC_RC_TEXT, last_error.empty() ? std::string("The Mac did not answer.") : shorten(last_error));
+        set(IDC_RC_TRY, "");
+        set(IDOK, "Try again");
         EnableWindow(GetDlgItem(dlg_, IDOK), TRUE);
     }
 
 private:
     // A press of Disconnect is never forgotten, whenever it came; "Try now" applies to one wait only.
     void keep_only_disconnect() { if (action_ != Action::Disconnect) action_ = Action::None; }
-    static std::wstring shorten(const std::string& s) {
-        std::wstring w = widen(s.substr(0, s.find('\n')));
-        if (w.size() > 140) w = w.substr(0, 139) + L"\x2026";
+    static std::string shorten(const std::string& s) {
+        std::string w = s.substr(0, s.find('\n'));
+        if (w.size() > 280) {   // bytes of UTF-8; cut on a character boundary
+            size_t cut = 279;
+            while (cut > 0 && (static_cast<unsigned char>(w[cut]) & 0xC0) == 0x80) --cut;
+            w = w.substr(0, cut) + "\xE2\x80\xA6";
+        }
         return w;
     }
-    void set(int id, const std::wstring& text) { if (dlg_) SetDlgItemTextW(dlg_, id, text.c_str()); }
+    void set(int id, const std::string& text) { if (dlg_) SetDlgItemTextA(dlg_, id, text.c_str()); }
     void progress(int pos, int total) {
         if (!dlg_) return;
-        SendDlgItemMessageW(dlg_, IDC_RC_PROGRESS, PBM_SETRANGE32, 0, total);
-        SendDlgItemMessageW(dlg_, IDC_RC_PROGRESS, PBM_SETPOS, WPARAM(pos), 0);
+        SendDlgItemMessageA(dlg_, IDC_RC_PROGRESS, PBM_SETRANGE32, 0, total);
+        SendDlgItemMessageA(dlg_, IDC_RC_PROGRESS, PBM_SETPOS, WPARAM(pos), 0);
     }
     static INT_PTR CALLBACK proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
-        auto* self = reinterpret_cast<ReconnectPanel*>(GetWindowLongPtrW(dlg, DWLP_USER));
+        auto* self = reinterpret_cast<ReconnectPanel*>(GetWindowLongPtrA(dlg, DWLP_USER));
         switch (msg) {
-        case WM_INITDIALOG: SetWindowLongPtrW(dlg, DWLP_USER, lp); return TRUE;
+        case WM_INITDIALOG: SetWindowLongPtrA(dlg, DWLP_USER, lp); return TRUE;
         case WM_COMMAND:
             if (!self) break;
             if (LOWORD(wp) == IDOK) { if (IsWindowEnabled(GetDlgItem(dlg, IDOK))) self->action_ = Action::TryNow; return TRUE; }
@@ -180,7 +177,7 @@ private:
         return FALSE;
     }
 
-    std::wstring label_;
+    std::string label_;
     HWND dlg_ = nullptr;
     HFONT title_font_ = nullptr;
     Action action_ = Action::None;
@@ -237,7 +234,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
     log_set_level(a.verbose ? LogLevel::Debug : a.quiet ? LogLevel::Warn : LogLevel::Info);
     if (!a.log_file.empty()) log_set_file(a.log_file);
     if (a.list_adapters) {
-        for (auto& ad : D3D11Renderer::enumerate_adapters()) { std::string d; for (wchar_t c : ad.description) d.push_back(c < 128 ? char(c) : '?'); std::printf("%d: %s vendor=0x%04x luid=%08x:%08x outputs=%zu%s\n", ad.index, d.c_str(), ad.vendor_id, (unsigned)ad.luid.HighPart, (unsigned)ad.luid.LowPart, ad.outputs.size(), ad.software ? " [software]" : ""); }
+        for (auto& ad : D3D11Renderer::enumerate_adapters()) { std::printf("%d: %s vendor=0x%04x luid=%08x:%08x outputs=%zu%s\n", ad.index, ad.description.c_str(), ad.vendor_id, (unsigned)ad.luid.HighPart, (unsigned)ad.luid.LowPart, ad.outputs.size(), ad.software ? " [software]" : ""); }
         return {};
     }
     const bool replay = !a.replay_key.empty();
@@ -261,7 +258,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
         else return {ViewerExit::Error, "bad --advertise " + a.advertise, 2};
         win_w = fixed_adv->first; win_h = fixed_adv->second;
     } else {
-        RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+        RECT wa; SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
         win_w = std::clamp(even(int((wa.right - wa.left) * 0.85)), MIN_ADV_W, 1920); win_h = std::clamp(even(int((wa.bottom - wa.top) * 0.85)), MIN_ADV_H, 1080);
     }
     const bool dynamic = a.dynamic.value_or(!fixed_adv);
@@ -331,7 +328,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
     };
     views.push_back(std::make_unique<View>());
     View& primary = *views.front();
-    primary.window = std::make_unique<Window>(L"scshr — " + widen(label) + L" — Connecting…", win_w, win_h, make_events(&primary));
+    primary.window = std::make_unique<Window>("scshr — " + label + " — Connecting…", win_w, win_h, make_events(&primary));
     Window* window = primary.window.get();
     int primary_id = 0;
 
@@ -426,9 +423,9 @@ ViewerResult run_viewer(ViewerOptions& a) {
         renderer.clear_cursor();
         renderer.set_crop(primary_id, std::nullopt);   // the new session lays out its monitors afresh
         if (hook) hook->set_window(window->hwnd());    // focus may have been in a secondary window just closed
-        window->set_title(L"scshr — " + widen(label) + L" — Reconnecting…");
+        window->set_title("scshr — " + label + " — Reconnecting…");
 
-        ReconnectPanel panel(window->hwnd(), widen(label));
+        ReconnectPanel panel(window->hwnd(), label);
         modeless = panel.hwnd();
         struct Forget { HWND& h; ~Forget() { h = nullptr; } } forget{modeless};
         static constexpr int kBackoffMs[] = {1000, 2000, 4000, 8000};
@@ -477,8 +474,8 @@ ViewerResult run_viewer(ViewerOptions& a) {
         LOG_INFO("app", "session ready: canvas=%dx%d scaled=%dx%d server=%dx%d tiles=%d decoder=%s pixfmt=%s", cw0, ch0, sw0, sh0, session->server_dims().first, session->server_dims().second, ntiles, session->decoder_name().c_str(), session->decoder()->pix_fmt_name().c_str());
         renderer.set_canvas(cw0, ch0, ntiles);
         // Title = connection status; refreshed once a second in the render loop (title_for_status below).
-        std::wstring primary_title_prefix = L"scshr — " + widen(label);
-        window->set_title(primary_title_prefix + L" — Connected");
+        std::string primary_title_prefix = "scshr — " + label;
+        window->set_title(primary_title_prefix + " — Connected");
         renderer.set_cursor_scale(float(sc.advertise.hidpi_scale));
         // --display N crop / auto per-monitor
         int display_idx = -1; bool display_all = true;
@@ -486,7 +483,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
         bool crop_applied = display_idx < 0, secondaries_done = !display_all;
 
         // ── render loop ──
-        int64_t last_title = 0; uint64_t last_presents = 0, last_vbytes = 0, last_abytes = 0; std::wstring last_title_text;
+        int64_t last_title = 0; uint64_t last_presents = 0, last_vbytes = 0, last_abytes = 0; std::string last_title_text;
         int cur_adv_w = opened_w, cur_adv_h = opened_h; std::optional<std::pair<int, int>> pending_size; int64_t pending_since = 0, last_resize = 0;
         bool os_cursor_hidden = false;
         bool dynamic_active = dynamic;
@@ -496,7 +493,7 @@ ViewerResult run_viewer(ViewerOptions& a) {
             if (closed) break;
             // Reap secondary windows the user closed.
             for (size_t i = 1; i < views.size();) { if (views[i]->window->closed()) { renderer.remove_window(views[i]->id); views.erase(views.begin() + ptrdiff_t(i)); } else ++i; }
-            if (!session->is_connected()) { LOG_ERROR("app", "connection lost — closing viewer"); window->set_title(primary_title_prefix + L" — Connection lost"); connection_lost = true; break; }
+            if (!session->is_connected()) { LOG_ERROR("app", "connection lost — closing viewer"); window->set_title(primary_title_prefix + " — Connection lost"); connection_lost = true; break; }
             if (renderer.device_lost()) break;
             // Cursor shape from the session thread → GPU texture on this thread.
             { std::lock_guard<std::mutex> lk(cursor_mu); if (have_pending_cursor) { have_pending_cursor = false; if (pending_cursor) { renderer.set_cursor_image(CursorImage{pending_cursor->w, pending_cursor->h, pending_cursor->hx, pending_cursor->hy, pending_cursor->rgba}); last_cursor = pending_cursor; cursor_dirty = true; } } }
@@ -525,12 +522,12 @@ ViewerResult run_viewer(ViewerOptions& a) {
                         // resolution is pinned (re-advertising the whole canvas to one window would distort the others).
                         dynamic_active = false;
                         renderer.set_crop(primary_id, CropRect{rects[0].x, rects[0].y, rects[0].w, rects[0].h});
-                        primary_title_prefix = L"scshr — " + widen(label) + L" — monitor 1";
+                        primary_title_prefix = "scshr — " + label + " — monitor 1";
                         for (size_t i = 1; i < rects.size(); ++i) {
                             auto& r = rects[i];
                             auto v = std::make_unique<View>();
                             const int base = std::min(r.w, 1280);
-                            v->window = std::make_unique<Window>(L"scshr — monitor " + std::to_wstring(i + 1), base, std::max(1, base * r.h / std::max(1, r.w)), make_events(v.get()));
+                            v->window = std::make_unique<Window>("scshr — monitor " + std::to_string(i + 1), base, std::max(1, base * r.h / std::max(1, r.w)), make_events(v.get()));
                             v->window->lock_aspect(r.w, r.h);
                             v->id = renderer.add_window(v->window->hwnd());
                             renderer.set_crop(v->id, CropRect{r.x, r.y, r.w, r.h});
@@ -584,21 +581,21 @@ ViewerResult run_viewer(ViewerOptions& a) {
                 const double akbps = dt > 0 ? double(abytes - last_abytes) * 8.0 / 1000.0 / dt : 0.0;
                 last_title = now; last_presents = presents; last_vbytes = vbytes; last_abytes = abytes;
                 auto rate = [](double kbps) {
-                    wchar_t b[32];
-                    if (kbps >= 1000) swprintf(b, 32, L"%.1f Mbps", kbps / 1000.0); else swprintf(b, 32, L"%.0f kbps", kbps);
-                    return std::wstring(b);
+                    char b[32];
+                    if (kbps >= 1000) std::snprintf(b, 32, "%.1f Mbps", kbps / 1000.0); else std::snprintf(b, 32, "%.0f kbps", kbps);
+                    return std::string(b);
                 };
-                std::wstring t = primary_title_prefix + L" — Connected";
+                std::string t = primary_title_prefix + " — Connected";
                 {
                     auto [cw, ch] = session->canvas_dims();
-                    if (cw > 0 && ch > 0) t += L" · " + std::to_wstring(cw) + L"×" + std::to_wstring(ch);
+                    if (cw > 0 && ch > 0) t += " · " + std::to_string(cw) + "×" + std::to_string(ch);
                     const std::string codec = session->codec_name();   // "H.264/AVC" | "HEVC" | "unknown"
-                    if (!codec.empty() && codec != "unknown") t += L" · " + widen(codec);
-                    if (any_frame_ever) t += L" · " + std::to_wstring(int(fps + 0.5)) + L" fps";
-                    if (dt > 0) t += L" · " + rate(vkbps) + L" video";
+                    if (!codec.empty() && codec != "unknown") t += " · " + codec;
+                    if (any_frame_ever) t += " · " + std::to_string(int(fps + 0.5)) + " fps";
+                    if (dt > 0) t += " · " + rate(vkbps) + " video";
                     // Audio is listed only once it has actually arrived; without a sink, relay or permission it is
                     // simply absent from the title.
-                    if (dt > 0 && abytes > 0) t += L" · " + rate(akbps) + L" audio";
+                    if (dt > 0 && abytes > 0) t += " · " + rate(akbps) + " audio";
                 }
                 if (t != last_title_text) { window->set_title(t); last_title_text = t; }
             }

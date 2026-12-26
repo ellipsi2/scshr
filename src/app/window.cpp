@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "common/log.h"
+#include "common/utf8.h"
 
 #include <shellscalingapi.h>
 #include <mutex>
@@ -8,16 +9,17 @@
 namespace scshr::app {
 
 namespace {
-const wchar_t* CLASS_NAME = L"scshr_viewer";
+// A UTF-16 window class: WM_CHAR then carries UTF-16 units, combined below into code points.
+const WCHAR CLASS_NAME[] = {'s', 'c', 's', 'h', 'r', '_', 'v', 'i', 'e', 'w', 'e', 'r', 0};
 bool g_class_registered = false;
 }
 
-Window::Window(const std::wstring& title, int cw, int ch, WindowEvents ev) : ev_(std::move(ev)) {
+Window::Window(const std::string& title, int cw, int ch, WindowEvents ev) : ev_(std::move(ev)) {
     static std::once_flag once;
     std::call_once(once, [] { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); });
     if (!g_class_registered) {
         WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC; wc.lpfnWndProc = &Window::wndproc; wc.hInstance = GetModuleHandleW(nullptr);
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.lpszClassName = CLASS_NAME; wc.hbrBackground = nullptr;
+        wc.hCursor = LoadCursorA(nullptr, IDC_ARROW); wc.lpszClassName = CLASS_NAME; wc.hbrBackground = nullptr;
         RegisterClassExW(&wc); g_class_registered = true;
     }
     // Per-monitor-aware frame metrics: plain AdjustWindowRect assumes 96 DPI, which under-sizes the client area at
@@ -26,7 +28,7 @@ Window::Window(const std::wstring& title, int cw, int ch, WindowEvents ev) : ev_
     // exists and its real monitor DPI is known.
     RECT r{0, 0, cw, ch};
     AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());
-    hwnd_ = CreateWindowExW(0, CLASS_NAME, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+    hwnd_ = CreateWindowExW(0, CLASS_NAME, to_utf16(title).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, GetModuleHandleW(nullptr), this);
     if (client_size() != std::pair<int, int>{cw, ch}) set_client_size(cw, ch);
     ShowWindow(hwnd_, SW_SHOW);
 }
@@ -102,7 +104,7 @@ LRESULT Window::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_SETFOCUS: if (ev_.on_focus) ev_.on_focus(true); return 0;
     case WM_KILLFOCUS: if (ev_.on_focus) ev_.on_focus(false); return 0;
     case WM_DISPLAYCHANGE: case WM_DPICHANGED: if (ev_.on_display_change) ev_.on_display_change(); if (m == WM_DPICHANGED) { RECT* r = reinterpret_cast<RECT*>(l); SetWindowPos(hwnd_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; } break;
-    case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { SetCursor(cursor_hidden_ ? nullptr : LoadCursorW(nullptr, IDC_ARROW)); return TRUE; } break;
+    case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { SetCursor(cursor_hidden_ ? nullptr : LoadCursorA(nullptr, IDC_ARROW)); return TRUE; } break;
     case WM_ERASEBKGND: return 1;
     case WM_CLOSE: closed_ = true; if (ev_.on_close) ev_.on_close(); return 0;
     case WM_DESTROY: closed_ = true; return 0;
@@ -115,7 +117,7 @@ void Window::pump() { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOV
 void Window::run_message_pump_once() { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } }
 std::pair<int, int> Window::client_size() const { RECT r; GetClientRect(hwnd_, &r); return {r.right - r.left, r.bottom - r.top}; }
 float Window::dpi_scale() const { return float(GetDpiForWindow(hwnd_)) / 96.0f; }
-void Window::set_title(const std::wstring& t) { SetWindowTextW(hwnd_, t.c_str()); }
+void Window::set_title(const std::string& t) { SetWindowTextW(hwnd_, to_utf16(t).c_str()); }
 void Window::set_client_size(int w, int h) { RECT r{0, 0, w, h}; AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd_)); SetWindowPos(hwnd_, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
 void Window::lock_aspect(int w, int h) { aspect_w_ = w; aspect_h_ = h; }
 void Window::show_cursor(bool show) { cursor_hidden_ = !show; }

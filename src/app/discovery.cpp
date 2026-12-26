@@ -1,5 +1,7 @@
 #include "app/discovery.h"
 
+#include "common/utf8.h"
+
 #include <windows.h>
 #include <windns.h>
 
@@ -29,7 +31,7 @@ struct DnsSd {
 const DnsSd& dnssd() {
     static const DnsSd api = [] {
         DnsSd a;
-        HMODULE m = LoadLibraryExW(L"dnsapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        HMODULE m = LoadLibraryExA("dnsapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!m) return a;
         a.browse = reinterpret_cast<BrowseFn>(GetProcAddress(m, "DnsServiceBrowse"));
         a.browse_cancel = reinterpret_cast<BrowseCancelFn>(GetProcAddress(m, "DnsServiceBrowseCancel"));
@@ -41,21 +43,13 @@ const DnsSd& dnssd() {
     return api;
 }
 
-std::string narrow(const wchar_t* w) {
-    if (!w || !*w) return {};
-    const int len = int(wcslen(w));
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w, len, nullptr, 0, nullptr, nullptr);
-    std::string s(size_t(n > 0 ? n : 0), '\0');
-    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w, len, s.data(), n, nullptr, nullptr);
-    return s;
-}
-
 std::string lower(std::string s) {
     for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
     return s;
 }
 
-constexpr wchar_t kServiceType[] = L"_ssh._tcp.local";
+// DNS-SD takes UTF-16 names only.
+const Utf16& service_type() { static const Utf16 t = to_utf16("_ssh._tcp.local"); return t; }
 
 }  // namespace
 
@@ -85,7 +79,7 @@ std::string bonjour_instance_label(const std::string& full_name) {
 struct MacBrowserState {
     struct Resolve {
         MacBrowserState* owner = nullptr;
-        std::wstring query;                 // full instance name; DnsServiceResolve keeps a pointer to it
+        Utf16 query;                 // full instance name; DnsServiceResolve keeps a pointer to it
         DNS_SERVICE_CANCEL cancel{};
     };
 
@@ -94,10 +88,10 @@ struct MacBrowserState {
     bool closed = false;
     DNS_SERVICE_CANCEL browse_cancel{};
     std::vector<std::unique_ptr<Resolve>> resolves;          // kept for the state's lifetime (see above)
-    std::vector<std::wstring> seen;                           // instances announced and not withdrawn
-    std::vector<std::pair<std::wstring, DiscoveredMac>> macs; // resolved instances
+    std::vector<Utf16> seen;                           // instances announced and not withdrawn
+    std::vector<std::pair<Utf16, DiscoveredMac>> macs; // resolved instances
 
-    void start_resolve(const std::wstring& instance);         // caller holds `mu`
+    void start_resolve(const Utf16& instance);         // caller holds `mu`
 };
 
 namespace {
@@ -118,8 +112,8 @@ VOID WINAPI on_resolved(DWORD status, PVOID ctx, PDNS_SERVICE_INSTANCE inst) {
     bool changed = false;
     if (status == ERROR_SUCCESS && inst) {
         DiscoveredMac m;
-        m.name = bonjour_instance_label(narrow(inst->pszInstanceName ? inst->pszInstanceName : r->query.c_str()));
-        m.host = narrow(inst->pszHostName);
+        m.name = bonjour_instance_label(from_utf16(inst->pszInstanceName ? inst->pszInstanceName : r->query.c_str()));
+        m.host = from_utf16(inst->pszHostName);
         while (!m.host.empty() && m.host.back() == '.') m.host.pop_back();
         if (m.host.empty() && inst->ip4Address) {
             const BYTE* b = reinterpret_cast<const BYTE*>(inst->ip4Address);
@@ -146,14 +140,16 @@ VOID WINAPI on_resolved(DWORD status, PVOID ctx, PDNS_SERVICE_INSTANCE inst) {
     if (changed) notify(st);
 }
 
-VOID WINAPI on_browse(DWORD status, PVOID ctx, PDNS_RECORD records) {
+// DNS-SD fills the records with UTF-16 names (DNS_RECORDW), whatever the declared record type.
+VOID WINAPI on_browse(DWORD status, PVOID ctx, PDNS_RECORD raw) {
+    const PDNS_RECORDW records = reinterpret_cast<PDNS_RECORDW>(raw);
     auto* st = static_cast<MacBrowserState*>(ctx);
     bool changed = false;
     if (status == ERROR_SUCCESS) {
         std::lock_guard<std::mutex> lk(st->mu);
-        for (PDNS_RECORD r = records; r && !st->closed; r = r->pNext) {
+        for (PDNS_RECORDW r = records; r && !st->closed; r = r->pNext) {
             if (r->wType != DNS_TYPE_PTR || !r->Data.PTR.pNameHost) continue;
-            const std::wstring instance = r->Data.PTR.pNameHost;
+            const Utf16 instance = r->Data.PTR.pNameHost;
             const bool known = std::find(st->seen.begin(), st->seen.end(), instance) != st->seen.end();
             if (r->dwTtl == 0) {   // goodbye packet: Remote Login turned off, or the Mac left the network
                 st->seen.erase(std::remove(st->seen.begin(), st->seen.end(), instance), st->seen.end());
@@ -173,7 +169,7 @@ VOID WINAPI on_browse(DWORD status, PVOID ctx, PDNS_RECORD records) {
 
 }  // namespace
 
-void MacBrowserState::start_resolve(const std::wstring& instance) {
+void MacBrowserState::start_resolve(const Utf16& instance) {
     auto r = std::make_unique<Resolve>();
     r->owner = this;
     r->query = instance;
@@ -195,7 +191,7 @@ MacBrowser::MacBrowser(std::function<void()> on_change) : state_(new MacBrowserS
     DNS_SERVICE_BROWSE_REQUEST req{};
     req.Version = DNS_QUERY_REQUEST_VERSION1;
     req.InterfaceIndex = 0;
-    req.QueryName = kServiceType;
+    req.QueryName = service_type().c_str();
     req.pBrowseCallback = on_browse;
     req.pQueryContext = state_;
     started_ = dnssd().browse(&req, &state_->browse_cancel) == DNS_REQUEST_PENDING;

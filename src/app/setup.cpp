@@ -297,9 +297,9 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
         };
         ssh->exec("chmod 700 " + sh_quote(tmpdir), {}, 30);
 
-        const std::wstring local = exe_dir() + L"\\mac\\";
+        const std::string local = exe_dir() + "\\mac\\";
         for (const char* name : kHelperFiles) {
-            const auto blob = read_file(local + widen(name));
+            const auto blob = read_file(local + name);
             if (!blob)
                 throw std::runtime_error("The macOS helper files are missing next to scshr.exe (mac\\" +
                                          std::string(name) + "). Reinstall scshr.");
@@ -511,7 +511,7 @@ std::vector<std::string> run_unpair(const SetupRequest* req, bool reset_identity
             if (mk.exit_code != 0 || dir.rfind("/tmp/scshr-setup.", 0) != 0)
                 throw std::runtime_error("the Mac would not create a temporary folder");
             ssh.exec("chmod 700 " + sh_quote(dir), {}, 30);
-            const auto blob = read_file(exe_dir() + L"\\mac\\scshr-macos-tunnel.sh");
+            const auto blob = read_file(exe_dir() + "\\mac\\scshr-macos-tunnel.sh");
             if (!blob) throw std::runtime_error("the macOS helper script is missing next to scshr.exe");
             ssh.upload(dir + "/scshr-macos-tunnel.sh", *blob, 0755);
             const SshResult r = ssh.exec("sudo -S -p '' /bin/bash " + sh_quote(dir + "/scshr-macos-tunnel.sh") +
