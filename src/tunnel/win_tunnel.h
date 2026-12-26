@@ -93,6 +93,11 @@ void restore_conf(const std::optional<std::string>& previous);
 // running or the pipe is unavailable (that is a normal state, not an error).
 bool query_status(TunnelStatus& out, std::string& error);
 
+// Points the running tunnel's peer at `ipv4:port`, in place: no service restart, keys and routes
+// untouched. The tunnel service resolves the Mac's name only once, when it starts (at boot), so a
+// Mac whose address has changed since then is reachable again only through this or a restart.
+bool set_peer_endpoint(const std::string& ipv4, uint16_t port, std::string& error);
+
 struct RouteAudit {
     bool tunnel_interface_present = false;
     bool peer_route_via_tunnel = false;      // 10.77.77.1 resolves to the scshr adapter, prefix /32

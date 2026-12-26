@@ -3,6 +3,9 @@
 #include "app/i18n.h"
 #include "app/ssh_client.h"
 #include "app/tunnel_cli.h"
+#include "common/log.h"
+#include "common/utf8.h"
+#include "net/tcp.h"
 #include "tunnel/win_tunnel.h"
 
 #include <winsock2.h>
@@ -10,7 +13,9 @@
 #include <windows.h>
 #include <iphlpapi.h>
 #include <icmpapi.h>
+#include <windns.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -81,6 +86,9 @@ int major_version(const std::string& v) {
 
 // Blocking connect with a deadline (the RFB probe only ever talks to the tunnel address).
 SOCKET connect_timed(const std::string& ip, uint16_t port, int timeout_ms, const std::function<bool()>& cancelled) {
+    // The home window checks the link before anything else in the process has started Winsock (setup
+    // and the session do); without it getaddrinfo fails at once and the Mac looks unreachable.
+    net::winsock_init();
     addrinfo hints = {};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -115,6 +123,44 @@ SOCKET connect_timed(const std::string& ip, uint16_t port, int timeout_ms, const
     u_long blocking = 0;
     ioctlsocket(s, FIONBIO, &blocking);
     return s;
+}
+
+// Every IPv4 address `host` has right now (a literal is returned as is). A Mac on both Ethernet and
+// Wi-Fi answers for its ".local" name with both, and the system resolver's cache keeps an address
+// long after the Mac gave it up, so the cache is bypassed and both resolver paths are asked.
+std::vector<std::string> resolve_ipv4_all(const std::string& host) {
+    std::vector<std::string> out;
+    const auto add = [&](const in_addr& a) {
+        char text[INET_ADDRSTRLEN] = {};
+        if (!InetNtopA(AF_INET, &a, text, sizeof text)) return;
+        if (std::find(out.begin(), out.end(), text) == out.end()) out.emplace_back(text);
+    };
+    net::winsock_init();
+    in_addr literal{};
+    if (inet_pton(AF_INET, host.c_str(), &literal) == 1) { add(literal); return out; }
+    const Utf16 name = to_utf16(host);
+
+    PDNS_RECORDW records = nullptr;
+    if (DnsQuery_W(name.c_str(), DNS_TYPE_A, DNS_QUERY_BYPASS_CACHE, nullptr, reinterpret_cast<PDNS_RECORD*>(&records),
+                   nullptr) == ERROR_SUCCESS) {
+        for (PDNS_RECORDW r = records; r; r = r->pNext) {
+            if (r->wType != DNS_TYPE_A) continue;
+            in_addr a{};
+            a.S_un.S_addr = r->Data.A.IpAddress;
+            add(a);
+        }
+        DnsRecordListFree(reinterpret_cast<PDNS_RECORD>(records), DnsFreeRecordList);
+    }
+    ADDRINFOW hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    ADDRINFOW* res = nullptr;
+    if (GetAddrInfoW(name.c_str(), nullptr, &hints, &res) == 0) {
+        for (ADDRINFOW* p = res; p; p = p->ai_next)
+            if (p->ai_family == AF_INET) add(reinterpret_cast<const sockaddr_in*>(p->ai_addr)->sin_addr);
+        FreeAddrInfoW(res);
+    }
+    return out;
 }
 
 struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("cancelled") {} };
@@ -446,7 +492,7 @@ SetupOutcome run_setup(const SetupRequest& req, const SetupProgress& pr) {
 
 // ── status ────────────────────────────────────────────────────────────────────────────────
 
-LinkStatus check_link(int timeout_ms) {
+LinkStatus check_link(int timeout_ms, const std::function<bool()>& cancelled) {
     LinkStatus st;
     const auto state = load_state();
     const auto settings = load_settings();
@@ -462,7 +508,7 @@ LinkStatus check_link(int timeout_ms) {
     if (!st.service_running && st.problem.empty())
         st.problem = tr("The scshr tunnel service is not running on this PC. Run Set up again to repair it.");
 
-    st.peer_pings = ping_peer(state->mac_ip, timeout_ms);
+    st.peer_pings = ping_peer(state->mac_ip, timeout_ms, cancelled);
 
     TunnelStatus ts;
     std::string err;
@@ -474,7 +520,7 @@ LinkStatus check_link(int timeout_ms) {
 
     // An RFB banner is proof the whole path works, so it settles the question before any of the
     // indirect signals (handshake age, launchd state) get to declare a problem.
-    st.screen_sharing_reachable = probe_rfb(state->mac_ip, kRfbPort, st.rfb_banner, timeout_ms);
+    st.screen_sharing_reachable = probe_rfb(state->mac_ip, kRfbPort, st.rfb_banner, timeout_ms, cancelled);
     if (st.screen_sharing_reachable) return st;
 
     if (st.problem.empty())
@@ -485,6 +531,77 @@ LinkStatus check_link(int timeout_ms) {
                                "is behind a home router, forward UDP port {0} to the Mac and run Set up again.",
                                {std::to_string(unsigned(state->endpoint_port))});
     return st;
+}
+
+LinkStatus restore_link(const std::function<bool()>& cancelled) {
+    const auto stop = [&] { return cancelled && cancelled(); };
+    LinkStatus st = check_link(2000, cancelled);
+    if (st.screen_sharing_reachable || stop()) return st;
+    // An answering peer means the tunnel itself is fine. Screen Sharing is started on demand by
+    // launchd and can take a few seconds to send its banner after the Mac sat idle, so it gets a
+    // longer second try before it is reported as not answering.
+    if (st.peer_pings) {
+        st = check_link(6000, cancelled);
+        if (!st.screen_sharing_reachable && !stop())
+            LOG_INFO("tunnel", "link check: the Mac answers through the tunnel but Screen Sharing (tcp/5900) does not");
+        return st;
+    }
+    const auto state = load_state();
+    if (!state) return st;
+
+    if (!st.service_running) {
+        LOG_INFO("tunnel", "link check: the tunnel service is not running; starting it");
+        try {
+            start_service();
+        } catch (const std::exception& e) {
+            LOG_WARN("tunnel", "link check: starting the tunnel service failed: %s", e.what());
+            return st;
+        }
+        st = check_link(6000, cancelled);   // the restarted service resolves the Mac and handshakes anew
+        if (st.screen_sharing_reachable || st.peer_pings || stop()) return st;
+    }
+
+    TunnelStatus ts;
+    std::string err;
+    if (!query_status(ts, err)) {
+        LOG_WARN("tunnel", "link check: the tunnel cannot be read: %s", err.c_str());
+        return st;
+    }
+    const std::string current = ts.endpoint.substr(0, ts.endpoint.rfind(':'));
+    std::vector<std::string> candidates = resolve_ipv4_all(state->endpoint_host);
+    std::string listed;
+    for (const auto& ip : candidates) listed += (listed.empty() ? "" : ", ") + ip;
+    const int64_t age = ts.last_handshake_unix > 0 ? int64_t(std::time(nullptr)) - ts.last_handshake_unix : -1;
+    LOG_INFO("tunnel", "link check: the Mac does not answer through the tunnel (endpoint %s, last handshake %s); %s resolves to %s",
+             ts.endpoint.empty() ? "none" : ts.endpoint.c_str(),
+             age < 0 ? "never" : (std::to_string(age) + " s ago").c_str(), state->endpoint_host.c_str(),
+             listed.empty() ? "nothing" : listed.c_str());
+    if (candidates.empty()) return st;
+    const std::string preferred = candidates.front();   // the resolver's first answer
+
+    // The address in use just failed, so it is tried last; at most a few, each with enough time for
+    // WireGuard's 5 s handshake retry to reach it.
+    std::stable_partition(candidates.begin(), candidates.end(), [&](const std::string& ip) { return ip != current; });
+    if (candidates.size() > 4) candidates.resize(4);
+    bool answered = false;
+    for (const auto& ip : candidates) {
+        if (stop()) break;
+        if (!set_peer_endpoint(ip, state->endpoint_port, err)) {
+            LOG_WARN("tunnel", "link check: pointing the tunnel at %s failed: %s", ip.c_str(), err.c_str());
+            return st;
+        }
+        if (ping_peer(state->mac_ip, 6500, cancelled)) {
+            LOG_INFO("tunnel", "link check: the Mac answers through the tunnel at %s:%u", ip.c_str(), unsigned(state->endpoint_port));
+            answered = true;
+            break;
+        }
+        LOG_INFO("tunnel", "link check: no answer through the tunnel at %s", ip.c_str());
+    }
+    // Nobody answered (the Mac is off or asleep): leave the address a fresh service start would pick,
+    // so the tunnel finds the Mac as soon as it is back.
+    if (!answered && !stop() && !set_peer_endpoint(preferred, state->endpoint_port, err))
+        LOG_WARN("tunnel", "link check: restoring the tunnel endpoint failed: %s", err.c_str());
+    return stop() ? st : check_link(3000, cancelled);
 }
 
 // ── undo ──────────────────────────────────────────────────────────────────────────────────

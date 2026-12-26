@@ -65,7 +65,15 @@ struct LinkStatus {
     std::string rfb_banner;            // e.g. "RFB 003.889"
     std::string problem;               // plain-language description when something is off
 };
-LinkStatus check_link(int timeout_ms = 3000);
+// Read-only: reports the link as it is (`scshr tunnel status`).
+LinkStatus check_link(int timeout_ms = 3000, const std::function<bool()>& cancelled = {});
+
+// check_link, and when the Mac does not answer through the tunnel, repairs what a restart of either
+// machine leaves behind instead of asking for a new setup (needs Administrator, which the GUI has):
+// starts a stopped tunnel service, and re-resolves the Mac's name and points the tunnel at whichever
+// current address answers. The service resolves that name only once, at boot, and a Mac can answer
+// at more than one address (Ethernet and Wi-Fi; Wi-Fi with a rotating private address).
+LinkStatus restore_link(const std::function<bool()>& cancelled = {});
 
 // Sends ICMP echo requests to `ip` for up to `total_ms`; true on the first reply. `cancelled`, when
 // supplied, is polled between echoes and abandons the wait.

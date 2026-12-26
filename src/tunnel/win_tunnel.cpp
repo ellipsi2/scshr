@@ -442,40 +442,69 @@ void delete_service() {
     if (svc) DeleteService(svc);
 }
 
-bool query_status(TunnelStatus& out, std::string& error) {
-    // WireGuardNT has no userspace-API pipe: tunnel.dll drives the kernel driver directly, so peer
-    // and handshake state is read from wireguard.dll's adapter API. The DLL stays loaded for the
-    // process lifetime (same reason as tunnel.dll).
-    static HMODULE lib = LoadLibraryA((exe_dir() + "\\wireguard.dll").c_str());
-    if (!lib) { error = "wireguard.dll could not be loaded"; return false; }
+namespace {
+
+// WireGuardNT has no userspace-API pipe: tunnel.dll drives the kernel driver directly, so peer and
+// handshake state is read (and the endpoint corrected) through wireguard.dll's adapter API. The DLL
+// stays loaded for the process lifetime (same reason as tunnel.dll).
+struct WgApi {
     using OpenFn = WIREGUARD_ADAPTER_HANDLE(WINAPI*)(LPCWSTR);
     using CloseFn = VOID(WINAPI*)(WIREGUARD_ADAPTER_HANDLE);
     using GetFn = BOOL(WINAPI*)(WIREGUARD_ADAPTER_HANDLE, WIREGUARD_INTERFACE*, DWORD*);
-    static auto open_adapter = reinterpret_cast<OpenFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardOpenAdapter")));
-    static auto close_adapter = reinterpret_cast<CloseFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardCloseAdapter")));
-    static auto get_config = reinterpret_cast<GetFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardGetConfiguration")));
-    if (!open_adapter || !close_adapter || !get_config) { error = "wireguard.dll is missing the adapter API"; return false; }
+    using SetFn = BOOL(WINAPI*)(WIREGUARD_ADAPTER_HANDLE, const WIREGUARD_INTERFACE*, DWORD);
+    bool loaded = false;
+    OpenFn open = nullptr;
+    CloseFn close = nullptr;
+    GetFn get = nullptr;
+    SetFn set = nullptr;
+};
 
-    WIREGUARD_ADAPTER_HANDLE adapter = open_adapter(to_utf16(kTunnelName).c_str());
+const WgApi& wg_api() {
+    static const WgApi api = [] {
+        WgApi a;
+        const HMODULE lib = LoadLibraryA((exe_dir() + "\\wireguard.dll").c_str());
+        if (!lib) return a;
+        a.loaded = true;
+        a.open = reinterpret_cast<WgApi::OpenFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardOpenAdapter")));
+        a.close = reinterpret_cast<WgApi::CloseFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardCloseAdapter")));
+        a.get = reinterpret_cast<WgApi::GetFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardGetConfiguration")));
+        a.set = reinterpret_cast<WgApi::SetFn>(reinterpret_cast<void*>(GetProcAddress(lib, "WireGuardSetConfiguration")));
+        return a;
+    }();
+    return api;
+}
+
+WIREGUARD_ADAPTER_HANDLE open_tunnel_adapter(const WgApi& wg, std::string& error) {
+    if (!wg.loaded) { error = "wireguard.dll could not be loaded"; return nullptr; }
+    if (!wg.open || !wg.close || !wg.get) { error = "wireguard.dll is missing the adapter API"; return nullptr; }
+    WIREGUARD_ADAPTER_HANDLE adapter = wg.open(to_utf16(kTunnelName).c_str());
     if (!adapter) {
         const DWORD err = GetLastError();
         error = err == ERROR_FILE_NOT_FOUND ? "tunnel is not running" :
                 err == ERROR_ACCESS_DENIED  ? "tunnel status needs Administrator" : "cannot reach the tunnel";
-        return false;
     }
+    return adapter;
+}
+
+}  // namespace
+
+bool query_status(TunnelStatus& out, std::string& error) {
+    const WgApi& wg = wg_api();
+    WIREGUARD_ADAPTER_HANDLE adapter = open_tunnel_adapter(wg, error);
+    if (!adapter) return false;
     // DWORD64 elements keep the buffer 8-aligned, which the WIREGUARD_* structs require.
     std::vector<DWORD64> mem(512);
     DWORD bytes = DWORD(mem.size() * sizeof(DWORD64));
-    while (!get_config(adapter, reinterpret_cast<WIREGUARD_INTERFACE*>(mem.data()), &bytes)) {
+    while (!wg.get(adapter, reinterpret_cast<WIREGUARD_INTERFACE*>(mem.data()), &bytes)) {
         if (GetLastError() != ERROR_MORE_DATA) {
-            close_adapter(adapter);
+            wg.close(adapter);
             error = "reading the tunnel configuration failed";
             return false;
         }
         mem.resize((bytes + sizeof(DWORD64) - 1) / sizeof(DWORD64));
         bytes = DWORD(mem.size() * sizeof(DWORD64));
     }
-    close_adapter(adapter);
+    wg.close(adapter);
 
     const auto* iface = reinterpret_cast<const WIREGUARD_INTERFACE*>(mem.data());
     TunnelStatus st;
@@ -513,6 +542,41 @@ bool query_status(TunnelStatus& out, std::string& error) {
     st.valid = !st.interface_public_key.empty();
     if (!st.valid) { error = "the tunnel reported no interface key"; return false; }
     out = st;
+    return true;
+}
+
+bool set_peer_endpoint(const std::string& ipv4, uint16_t port, std::string& error) {
+    TunnelStatus st;
+    if (!query_status(st, error)) return false;
+    std::string key;
+    if (st.peer_public_key.empty() || !wg_key_bytes(st.peer_public_key, key) || key.size() != WIREGUARD_KEY_LENGTH) {
+        error = "the tunnel has no peer";
+        return false;
+    }
+    SOCKADDR_INET endpoint{};
+    if (!sockaddr_from_ipv4(ipv4, endpoint)) { error = "not an IPv4 address: " + ipv4; return false; }
+    endpoint.Ipv4.sin_port = htons(port);
+
+    const WgApi& wg = wg_api();
+    if (!wg.set) { error = "wireguard.dll is missing WireGuardSetConfiguration"; return false; }
+    // The peer follows the interface directly, as WireGuardGetConfiguration lays it out. Interface
+    // flags 0 and UPDATE_ONLY leave keys, port, keepalive and allowed IPs exactly as configured.
+    struct Config {
+        WIREGUARD_INTERFACE iface;
+        WIREGUARD_PEER peer;
+    } cfg{};
+    static_assert(sizeof(Config) == sizeof(WIREGUARD_INTERFACE) + sizeof(WIREGUARD_PEER), "peer must follow the interface");
+    cfg.iface.PeersCount = 1;
+    cfg.peer.Flags = WIREGUARD_PEER_HAS_PUBLIC_KEY | WIREGUARD_PEER_HAS_ENDPOINT | WIREGUARD_PEER_UPDATE_ONLY;
+    std::memcpy(cfg.peer.PublicKey, key.data(), WIREGUARD_KEY_LENGTH);
+    cfg.peer.Endpoint = endpoint;
+
+    WIREGUARD_ADAPTER_HANDLE adapter = open_tunnel_adapter(wg, error);
+    if (!adapter) return false;
+    const BOOL ok = wg.set(adapter, &cfg.iface, DWORD(sizeof cfg));
+    const DWORD err = GetLastError();
+    wg.close(adapter);
+    if (!ok) { error = "setting the tunnel endpoint failed (error " + std::to_string(err) + ")"; return false; }
     return true;
 }
 

@@ -62,7 +62,9 @@ If setup reports a problem, the message tells you what to do. The most common on
 1. Double-click the Mac's shortcut on the desktop, or open **scshr.exe**, and click **Yes** on the
    permission prompt. The shortcut (and **Connect as soon as scshr opens**) goes straight to the
    Mac's screen; closing that window then closes scshr.
-2. Otherwise the window shows the Mac's name and whether it is reachable (**Ready**). Click
+2. Otherwise the window shows the Mac's name and whether it is reachable (**Ready**). After this PC
+   or the Mac restarted, or the Mac's network address changed, the check reconnects the tunnel by
+   itself (this can take up to half a minute); there is no need to set up again. Click
    **Connect**. It signs in with the kept account (shown as **as *name***); to sign in as someone
    else, click **Use another account** and type that account's user name and password (tick
    **Remember password** to keep it).

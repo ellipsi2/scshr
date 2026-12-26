@@ -866,6 +866,8 @@ struct ConnectCtx {
     Settings settings;
     std::thread checker;
     bool checking = false;
+    std::atomic<bool> cancel_check{false};   // asks a running check (it may be repairing the link) to stop
+    WPARAM check_gen = 0;                     // tags WM_LINK_DONE so a stopped check's late report is dropped
     LinkView view = LinkView::Checking;
     LinkStatus link;
     std::string saved_user;
@@ -919,13 +921,27 @@ void connect_set_view(HWND dlg, ConnectCtx& ctx, LinkView v, const std::string& 
     InvalidateRect(GetDlgItem(dlg, IDC_CONN_PROBLEM), nullptr, TRUE);
 }
 
+// Stops a check still in progress (a repair can take half a minute) and waits for its thread.
+void connect_stop_check(ConnectCtx& ctx) {
+    ctx.cancel_check = true;
+    if (ctx.checker.joinable()) ctx.checker.join();
+    ctx.checking = false;
+}
+
 void connect_start_check(HWND dlg, ConnectCtx& ctx) {
     if (ctx.checking) return;
     if (ctx.checker.joinable()) ctx.checker.join();
     ctx.checking = true;
+    ctx.cancel_check = false;
+    const WPARAM gen = ++ctx.check_gen;
     connect_set_view(dlg, ctx, LinkView::Checking, tr("Checking the connection..."), "");
     auto keep = ctx.self;
-    ctx.checker = std::thread([dlg, keep] { keep->link = check_link(); PostMessageA(dlg, WM_LINK_DONE, 0, 0); });
+    // restore_link, not check_link: after either machine restarted, the tunnel is put back here
+    // instead of the user having to run setup again.
+    ctx.checker = std::thread([dlg, keep, gen] {
+        keep->link = restore_link([keep] { return keep->cancel_check.load(); });
+        PostMessageA(dlg, WM_LINK_DONE, gen, 0);
+    });
 }
 
 void connect_show_status(HWND dlg, ConnectCtx& ctx) {
@@ -974,7 +990,7 @@ void connect_run(HWND dlg, ConnectCtx& ctx) {
         connect_layout(dlg, ctx);
     }
 
-    if (ctx.checker.joinable()) { ctx.checker.join(); ctx.checking = false; }
+    connect_stop_check(ctx);
     run_session(dlg, ctx.settings, user, password);
     connect_start_check(dlg, ctx);
 }
@@ -1110,7 +1126,7 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     }
     case WM_LINK_DONE:
-        connect_show_status(dlg, *ctx);
+        if (ctx->checking && wp == ctx->check_gen) connect_show_status(dlg, *ctx);
         return TRUE;
     case WM_UNPAIR_DONE:
         connect_remove_done(dlg, *ctx);
@@ -1153,7 +1169,7 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         case IDC_CONN_SHORTCUT: connect_toggle_shortcut(*ctx); return TRUE;
         case IDC_CONN_SETUP_AGAIN:
-            if (ctx->checker.joinable()) { ctx->checker.join(); ctx->checking = false; }
+            connect_stop_check(*ctx);
             EndDialog(dlg, IDC_CONN_SETUP_AGAIN);
             return TRUE;
         case IDC_CONN_OPTIONS: {
@@ -1163,17 +1179,17 @@ INT_PTR CALLBACK connect_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             connect_save(*ctx);
             // A new language: run_gui() opens the home window again, written in it.
             if (ctx->settings.language != language) {
-                if (ctx->checker.joinable()) { ctx->checker.join(); ctx->checking = false; }
+                connect_stop_check(*ctx);
                 EndDialog(dlg, IDC_CONN_OPTIONS);
             }
             return TRUE;
         }
         case IDC_CONN_REMOVE:
-            if (ctx->checker.joinable()) { ctx->checker.join(); ctx->checking = false; }
+            connect_stop_check(*ctx);
             connect_remove(dlg, *ctx);
             return TRUE;
         case IDCANCEL:
-            if (ctx->checker.joinable()) { ctx->checker.join(); ctx->checking = false; }
+            connect_stop_check(*ctx);
             EndDialog(dlg, IDCANCEL);
             return TRUE;
         default: break;
@@ -1197,6 +1213,7 @@ int run_connect_dialog(HWND owner, const Settings& s) {
     // the context, so it is left to finish (or die with the process) instead of keeping a windowless
     // process alive. Removing the pairing is different: it is mid-way through changing this PC and the
     // Mac, and the dialog shows "Removing..." until it is done, so that one is waited for.
+    ctx->cancel_check = true;
     if (ctx->checker.joinable()) ctx->checker.detach();
     if (ctx->unpairer.joinable()) ctx->unpairer.join();
     ctx->self.reset();

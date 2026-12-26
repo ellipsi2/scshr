@@ -124,7 +124,7 @@ add_library(scshr_app STATIC
   src/app/i18n.cpp
   src/tunnel/win_tunnel.cpp
 )
-target_link_libraries(scshr_app PUBLIC scshr_core libssh2::libssh2 shell32 shcore iphlpapi crypt32 advapi32 ole32)
+target_link_libraries(scshr_app PUBLIC scshr_core libssh2::libssh2 shell32 shcore iphlpapi dnsapi crypt32 advapi32 ole32)
 # WireGuardNT's adapter API header: status is read from the driver, not a userspace-API pipe.
 target_include_directories(scshr_app PUBLIC "${CMAKE_SOURCE_DIR}/third_party/wireguard")
 
